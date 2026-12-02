@@ -1,4 +1,6 @@
+import type { SubscriptionRuntimeStatus } from '../../src/contracts/velContracts';
 import type { FirestoreRestClient } from './firebaseRest';
+import { verifyPairSubscriptionAccess } from './subscriptionAccess';
 import type {
   AccountDeviceSummary,
   AuthorizationRecord,
@@ -47,6 +49,20 @@ export interface RegisterDeviceInput {
   fingerprint: string;
 }
 
+export interface ConsumedSubscriptionPassRecord {
+  passId: string;
+  subscriptionUid: string;
+  deviceId: string;
+  authUid: string;
+  consumedAt: string;
+  expiresAt: string;
+}
+
+export interface SubscriptionPassRedemptionInput {
+  jti: string;
+  expiresAt: number;
+}
+
 export interface DeviceTransactionContext {
   getDevice: (deviceId: string) => Promise<DeviceRecord | null>;
   createDevice: (record: DeviceRecord) => void;
@@ -57,6 +73,8 @@ export interface DeviceTransactionContext {
   getAuthorizationByLink: (linkId: string) => Promise<AuthorizationRecord | null>;
   createAuthorization?: (record: AuthorizationRecord) => void;
   updateAuthorization?: (authorizationId: string, patch: Partial<AuthorizationRecord>) => void;
+  getConsumedSubscriptionPass?: (passId: string) => Promise<ConsumedSubscriptionPassRecord | null>;
+  createConsumedSubscriptionPass?: (record: ConsumedSubscriptionPassRecord) => void;
   getSubscriberInTx?: (uid: string) => Promise<SuscriptorAdminRecord | null>;
   findSubscribersByEmailInTx?: (normalizedEmail: string) => Promise<SuscriptorAdminRecord[]>;
   setSubscriberInTx?: (uid: string, record: Partial<SuscriptorAdminRecord>, merge?: boolean) => void;
@@ -198,7 +216,8 @@ export async function registerDeviceAtomic(
   authenticatedUid: string,
   input: RegisterDeviceInput,
   now: Date = new Date(),
-  subscriptionUid?: string | null
+  subscriptionUid?: string | null,
+  subscriptionPassInfo?: SubscriptionPassRedemptionInput
 ): Promise<RegisterDeviceAtomicOutcome> {
   if (!authenticatedUid || !authenticatedUid.trim()) {
     return {
@@ -224,6 +243,29 @@ export async function registerDeviceAtomic(
 
     const cleanSubUid = subscriptionUid ? String(subscriptionUid).trim() || null : null;
 
+    if (cleanSubUid && subscriptionPassInfo) {
+      const passId = String(subscriptionPassInfo.jti || '').trim();
+      if (!passId) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'INVALID_SUBSCRIPTION_PASS',
+          reason: 'El pase de activación carece de identificador único.'
+        };
+      }
+      if (ctx.getConsumedSubscriptionPass) {
+        const consumed = await ctx.getConsumedSubscriptionPass(passId);
+        if (consumed) {
+          return {
+            ok: false,
+            statusCode: 403,
+            code: 'PASS_ALREADY_USED',
+            reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
+          };
+        }
+      }
+    }
+
     const record: DeviceRecord = {
       deviceId: input.deviceId,
       role: input.role,
@@ -243,6 +285,17 @@ export async function registerDeviceAtomic(
     };
 
     ctx.createDevice(record);
+
+    if (cleanSubUid && subscriptionPassInfo && ctx.createConsumedSubscriptionPass) {
+      ctx.createConsumedSubscriptionPass({
+        passId: String(subscriptionPassInfo.jti).trim(),
+        subscriptionUid: cleanSubUid,
+        deviceId: input.deviceId,
+        authUid: authenticatedUid,
+        consumedAt: nowIso,
+        expiresAt: new Date(subscriptionPassInfo.expiresAt).toISOString()
+      });
+    }
 
     return {
       ok: true,
@@ -376,7 +429,8 @@ export async function bindDeviceSubscriptionAtomic(
   authenticatedUid: string,
   deviceId: string,
   subscriptionUid: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  subscriptionPassInfo?: SubscriptionPassRedemptionInput
 ): Promise<DeviceSessionOutcome> {
   const cleanId = String(deviceId || '').trim();
   const cleanSubUid = String(subscriptionUid || '').trim();
@@ -409,12 +463,61 @@ export async function bindDeviceSubscriptionAtomic(
       };
     }
 
+    if (device.status === 'revoked') {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: 'DEVICE_REVOKED',
+        reason: 'El dispositivo técnico se encuentra revocado.'
+      };
+    }
+
+    if (subscriptionPassInfo) {
+      const passId = String(subscriptionPassInfo.jti || '').trim();
+      if (!passId) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'INVALID_SUBSCRIPTION_PASS',
+          reason: 'El pase de activación carece de identificador único.'
+        };
+      }
+      if (ctx.getConsumedSubscriptionPass) {
+        const consumed = await ctx.getConsumedSubscriptionPass(passId);
+        if (consumed) {
+          return {
+            ok: false,
+            statusCode: 403,
+            code: 'PASS_ALREADY_USED',
+            reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
+          };
+        }
+      }
+    }
+
     const activeLink = device.activeLinkId ? await ctx.getLink(device.activeLinkId) : null;
     const activeAuth = device.activeLinkId ? await ctx.getAuthorizationByLink(device.activeLinkId) : null;
     const peerDevice =
       device.pairedPeerDeviceId && device.pairedPeerDeviceId !== cleanId
         ? await ctx.getDevice(device.pairedPeerDeviceId)
         : null;
+
+    if (
+      activeLink &&
+      activeLink.status === 'active' &&
+      peerDevice &&
+      peerDevice.status !== 'revoked' &&
+      peerDevice.subscriptionUid &&
+      peerDevice.subscriptionUid.trim() !== cleanSubUid
+    ) {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: 'SUBSCRIPTION_ACCOUNT_MISMATCH',
+        reason:
+          'El dispositivo emparejado pertenece a otra cuenta VEL. No puedes atribuir otra suscripción sin vincular ambos dispositivos a la misma cuenta.'
+      };
+    }
 
     const nowIso = now.toISOString();
     const devicePatch: Partial<DeviceRecord> = {
@@ -423,22 +526,40 @@ export async function bindDeviceSubscriptionAtomic(
     };
     ctx.updateDevice(cleanId, devicePatch);
 
-    if (peerDevice && peerDevice.status !== 'revoked') {
-      ctx.updateDevice(peerDevice.deviceId, {
-        subscriptionUid: cleanSubUid,
-        updatedAt: nowIso
-      });
+    if (
+      peerDevice &&
+      peerDevice.status !== 'revoked' &&
+      (!peerDevice.subscriptionUid || peerDevice.subscriptionUid.trim() === cleanSubUid) &&
+      activeLink &&
+      activeLink.status === 'active'
+    ) {
+      if (!peerDevice.subscriptionUid) {
+        ctx.updateDevice(peerDevice.deviceId, {
+          subscriptionUid: cleanSubUid,
+          updatedAt: nowIso
+        });
+      }
+      if (!activeLink.subscriptionUid) {
+        ctx.updateLink?.(activeLink.linkId, {
+          subscriptionUid: cleanSubUid
+        });
+      }
+      if (activeAuth && activeAuth.status === 'active' && !activeAuth.subscriptionUid) {
+        ctx.updateAuthorization?.(activeAuth.authorizationId, {
+          subscriptionUid: cleanSubUid,
+          lastActivityAt: nowIso
+        });
+      }
     }
 
-    if (activeLink && activeLink.status === 'active') {
-      ctx.updateLink?.(activeLink.linkId, {
-        subscriptionUid: cleanSubUid
-      });
-    }
-    if (activeAuth && activeAuth.status === 'active') {
-      ctx.updateAuthorization?.(activeAuth.authorizationId, {
+    if (subscriptionPassInfo && ctx.createConsumedSubscriptionPass) {
+      ctx.createConsumedSubscriptionPass({
+        passId: String(subscriptionPassInfo.jti).trim(),
         subscriptionUid: cleanSubUid,
-        lastActivityAt: nowIso
+        deviceId: cleanId,
+        authUid: authenticatedUid,
+        consumedAt: nowIso,
+        expiresAt: new Date(subscriptionPassInfo.expiresAt).toISOString()
       });
     }
 
@@ -446,8 +567,14 @@ export async function bindDeviceSubscriptionAtomic(
       ok: true,
       statusCode: 200,
       device: { ...device, ...devicePatch },
-      activeLink: activeLink ? { ...activeLink, subscriptionUid: cleanSubUid } : null,
-      activeAuthorization: activeAuth ? { ...activeAuth, subscriptionUid: cleanSubUid } : null
+      activeLink:
+        activeLink && !activeLink.subscriptionUid
+          ? { ...activeLink, subscriptionUid: cleanSubUid }
+          : activeLink,
+      activeAuthorization:
+        activeAuth && !activeAuth.subscriptionUid
+          ? { ...activeAuth, subscriptionUid: cleanSubUid }
+          : activeAuth
     };
   });
 }
@@ -466,6 +593,7 @@ export interface ConfirmPairingOutcome {
   statusCode: number;
   code?: string;
   reason?: string;
+  subscriptionStatus?: SubscriptionRuntimeStatus;
   coreDevice?: DeviceRecord;
   terminalDevice?: DeviceRecord;
   link?: DeviceLinkRecord;
@@ -577,6 +705,33 @@ export async function confirmDevicePairingAtomic(
       };
     }
 
+    const pairSubCheck = await verifyPairSubscriptionAccess(
+      {
+        getSubscriber: ctx.getSubscriberInTx
+          ? (uid: string) => ctx.getSubscriberInTx!(uid)
+          : store.getSubscriber
+          ? (uid: string) => store.getSubscriber!(uid)
+          : undefined
+      },
+      {
+        coreSubscriptionUid: core.subscriptionUid,
+        terminalSubscriptionUid: terminal.subscriptionUid
+      },
+      now
+    );
+
+    if (!pairSubCheck.ok || !pairSubCheck.subscriptionUid) {
+      return {
+        ok: false,
+        statusCode: pairSubCheck.statusCode,
+        code: pairSubCheck.code,
+        reason: pairSubCheck.reason,
+        subscriptionStatus: pairSubCheck.subscriptionStatus
+      };
+    }
+
+    const resolvedSubscriptionUid = pairSubCheck.subscriptionUid;
+
     if (core.activeLinkId === linkId && terminal.activeLinkId === linkId) {
       const existingLink = await ctx.getLink(linkId);
       const existingAuth = await ctx.getAuthorizationByLink(linkId);
@@ -585,12 +740,15 @@ export async function confirmDevicePairingAtomic(
         existingLink.status === 'active' &&
         existingLink.coreDeviceId === coreDeviceId &&
         existingLink.terminalDeviceId === terminalDeviceId &&
+        existingLink.subscriptionUid === resolvedSubscriptionUid &&
         existingAuth &&
-        existingAuth.status === 'active'
+        existingAuth.status === 'active' &&
+        existingAuth.subscriptionUid === resolvedSubscriptionUid
       ) {
         return {
           ok: true,
           statusCode: 200,
+          subscriptionStatus: pairSubCheck.subscriptionStatus,
           coreDevice: core,
           terminalDevice: terminal,
           link: existingLink,
@@ -599,38 +757,39 @@ export async function confirmDevicePairingAtomic(
       }
     }
 
-    if (core.activeLinkId && core.activeLinkId !== linkId) {
-      const prevLink = await ctx.getLink(core.activeLinkId);
-      if (prevLink && prevLink.status === 'active') {
-        ctx.updateLink?.(prevLink.linkId, {
+    const prevLink =
+      core.activeLinkId && core.activeLinkId !== linkId
+        ? await ctx.getLink(core.activeLinkId)
+        : null;
+    const prevTerm =
+      prevLink && prevLink.status === 'active' && prevLink.terminalDeviceId !== terminalDeviceId
+        ? await ctx.getDevice(prevLink.terminalDeviceId)
+        : null;
+
+    if (prevLink && prevLink.status === 'active') {
+      ctx.updateLink?.(prevLink.linkId, {
+        status: 'revoked',
+        revokedAt: nowIso,
+        revokedByDeviceId: coreDeviceId,
+        revocationReason: 'replaced_by_new_pairing'
+      });
+      ctx.updateAuthorization?.(prevLink.linkId, {
+        status: 'revoked',
+        revokedAt: nowIso,
+        revokedByDeviceId: coreDeviceId,
+        lastActivityAt: nowIso
+      });
+      if (prevTerm && prevTerm.activeLinkId === prevLink.linkId) {
+        ctx.updateDevice(prevTerm.deviceId, {
           status: 'revoked',
+          activeLinkId: null,
+          pairedPeerDeviceId: null,
           revokedAt: nowIso,
-          revokedByDeviceId: coreDeviceId,
-          revocationReason: 'replaced_by_new_pairing'
+          revokedReason: 'replaced_by_new_pairing',
+          updatedAt: nowIso
         });
-        ctx.updateAuthorization?.(prevLink.linkId, {
-          status: 'revoked',
-          revokedAt: nowIso,
-          revokedByDeviceId: coreDeviceId,
-          lastActivityAt: nowIso
-        });
-        if (prevLink.terminalDeviceId !== terminalDeviceId) {
-          const prevTerm = await ctx.getDevice(prevLink.terminalDeviceId);
-          if (prevTerm && prevTerm.activeLinkId === prevLink.linkId) {
-            ctx.updateDevice(prevTerm.deviceId, {
-              status: 'revoked',
-              activeLinkId: null,
-              pairedPeerDeviceId: null,
-              revokedAt: nowIso,
-              revokedReason: 'replaced_by_new_pairing',
-              updatedAt: nowIso
-            });
-          }
-        }
       }
     }
-
-    const resolvedSubscriptionUid = core.subscriptionUid || terminal.subscriptionUid || null;
 
     const linkRecord: DeviceLinkRecord = {
       linkId,
@@ -675,7 +834,7 @@ export async function confirmDevicePairingAtomic(
       status: 'paired',
       activeLinkId: linkId,
       pairedPeerDeviceId: terminalDeviceId,
-      ...(resolvedSubscriptionUid ? { subscriptionUid: resolvedSubscriptionUid } : {}),
+      subscriptionUid: resolvedSubscriptionUid,
       lastSeenAt: nowIso,
       updatedAt: nowIso
     };
@@ -683,7 +842,7 @@ export async function confirmDevicePairingAtomic(
       status: 'paired',
       activeLinkId: linkId,
       pairedPeerDeviceId: coreDeviceId,
-      ...(resolvedSubscriptionUid ? { subscriptionUid: resolvedSubscriptionUid } : {}),
+      subscriptionUid: resolvedSubscriptionUid,
       lastSeenAt: nowIso,
       updatedAt: nowIso
     };
@@ -694,6 +853,7 @@ export async function confirmDevicePairingAtomic(
     return {
       ok: true,
       statusCode: 200,
+      subscriptionStatus: pairSubCheck.subscriptionStatus,
       coreDevice: { ...core, ...corePatch },
       terminalDevice: { ...terminal, ...terminalPatch },
       link: linkRecord,
@@ -1197,6 +1357,16 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
           },
           updateAuthorization(authorizationId: string, patch: Partial<AuthorizationRecord>): void {
             tx.updateDocument(`autorizaciones/${authorizationId}`, patch);
+          },
+          async getConsumedSubscriptionPass(
+            passId: string
+          ): Promise<ConsumedSubscriptionPassRecord | null> {
+            return tx.getDocument<ConsumedSubscriptionPassRecord>(
+              `pases_suscripcion_usados/${passId}`
+            );
+          },
+          createConsumedSubscriptionPass(record: ConsumedSubscriptionPassRecord): void {
+            tx.createDocument(`pases_suscripcion_usados/${record.passId}`, record);
           },
           async getSubscriberInTx(uid: string): Promise<SuscriptorAdminRecord | null> {
             return tx.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);

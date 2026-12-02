@@ -1,11 +1,25 @@
 import type { CloudflareEnv } from './types';
 
 export const OFFICIAL_BLOGGER_ORIGIN = 'https://proyecto-vel.blogspot.com';
-export const OFFICIAL_CLOUDFLARE_ORIGIN = 'https://proyecto-vel.pages.dev';
+export const OFFICIAL_CLOUDFLARE_ORIGIN = 'https://vel-core-cloudflare-01.pb927057.workers.dev';
+
+function normalizeStrictOrigin(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed.includes('*')) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (!parsed.host) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Obtiene la lista estricta de orígenes externos autorizados de Blogger
- * y el mismo origen del portal VEL en Cloudflare Pages.
+ * y el mismo origen del portal VEL en Cloudflare Workers.
  * Nunca utiliza wildcard '*'.
  */
 export function getAllowedBloggerOrigins(
@@ -14,19 +28,25 @@ export function getAllowedBloggerOrigins(
 ): string[] {
   const extra = env.BLOGGER_ORIGIN
     ? env.BLOGGER_ORIGIN.split(',')
-        .map((o) => o.trim().replace(/\/+$/, ''))
-        .filter(Boolean)
+        .map((o) => normalizeStrictOrigin(o))
+        .filter((o): o is string => Boolean(o))
     : [];
 
   const samePortalOrigins: string[] = [OFFICIAL_CLOUDFLARE_ORIGIN];
-  if (env.APP_BASE_URL) {
-    samePortalOrigins.push(env.APP_BASE_URL.trim().replace(/\/+$/, ''));
+  const envAppOrigin = normalizeStrictOrigin(env.APP_BASE_URL);
+  if (envAppOrigin) {
+    samePortalOrigins.push(envAppOrigin);
   }
   if (requestHost && requestHost.trim()) {
     const cleanHost = requestHost.trim().replace(/\/+$/, '');
-    const protocol =
-      cleanHost.includes('localhost') || cleanHost.startsWith('127.0.0.1') ? 'http' : 'https';
-    samePortalOrigins.push(`${protocol}://${cleanHost}`);
+    if (!cleanHost.includes('*')) {
+      const protocol =
+        cleanHost.includes('localhost') || cleanHost.startsWith('127.0.0.1') ? 'http' : 'https';
+      const hostOrigin = normalizeStrictOrigin(`${protocol}://${cleanHost}`);
+      if (hostOrigin) {
+        samePortalOrigins.push(hostOrigin);
+      }
+    }
   }
 
   return Array.from(new Set([OFFICIAL_BLOGGER_ORIGIN, ...extra, ...samePortalOrigins]));
@@ -37,8 +57,8 @@ export function isOriginAllowedForBlogger(
   requestHost?: string,
   env: CloudflareEnv = {}
 ): boolean {
-  if (!origin) return false;
-  const normalized = origin.trim().replace(/\/+$/, '');
+  const normalized = normalizeStrictOrigin(origin);
+  if (!normalized) return false;
   return getAllowedBloggerOrigins(requestHost, env).includes(normalized);
 }
 
@@ -56,8 +76,8 @@ export function buildBloggerCorsHeaders(
     Vary: 'Origin'
   };
 
-  if (origin && isOriginAllowedForBlogger(origin, requestHost, env)) {
-    const normalized = origin.trim().replace(/\/+$/, '');
+  const normalized = normalizeStrictOrigin(origin);
+  if (normalized && isOriginAllowedForBlogger(normalized, requestHost, env)) {
     return {
       ...baseHeaders,
       'Access-Control-Allow-Origin': normalized,
