@@ -222,19 +222,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!onDeactivateAccount) return;
     setIsDeactivatingAccount(true);
     setAccountFeedback(null);
-    const res = await onDeactivateAccount(deactivateKeyword);
-    setIsDeactivatingAccount(false);
-    if (!res.success) {
-      setAccountFeedback(res.error || 'No se pudo procesar la baja.');
-      return;
+    try {
+      const res = await onDeactivateAccount(deactivateKeyword);
+      if (!res.success) {
+        setAccountFeedback(res.error || 'No se pudo procesar la baja.');
+        return;
+      }
+      setShowDeactivateForm(false);
+      setDeactivateKeyword('');
+      setAccountFeedback(
+        res.authAccountDeleted
+          ? 'Cuenta dada de baja y dispositivos revocados. Tus copias locales en VEL CORE siguen intactas.'
+          : `Cuenta y dispositivos revocados en Firestore. Aviso Auth: ${res.authPropagationError || 'requiere verificación en Firebase Auth'}.`
+      );
+    } catch (err: any) {
+      setAccountFeedback(err?.message || 'No se pudo confirmar la baja con el servidor.');
+    } finally {
+      setIsDeactivatingAccount(false);
     }
-    setShowDeactivateForm(false);
-    setDeactivateKeyword('');
-    setAccountFeedback(
-      res.authAccountDeleted
-        ? 'Cuenta dada de baja y dispositivos revocados. Tus copias locales en VEL CORE siguen intactas.'
-        : `Cuenta y dispositivos revocados en Firestore. Aviso Auth: ${res.authPropagationError || 'requiere verificación en Firebase Auth'}.`
-    );
   };
 
   return (
@@ -497,26 +502,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
               <span
                 className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
-                  subscriptionStatus?.active && subscriptionStatus?.linked
-                    ? 'bg-[#10B981]/15 text-[#10B981]'
-                    : commercialAccount?.estado === 'cancelado'
+                  subscriptionStatus?.verification === 'unavailable' ||
+                  subscriptionStatus?.estado === 'desconocido' ||
+                  subscriptionStatus?.estado === 'conflicto_cuenta' ||
+                  subscriptionStatus?.estado === 'suspendido' ||
+                  subscriptionStatus?.estado === 'cancelado' ||
+                  commercialAccount?.estado === 'cancelado'
                     ? 'bg-[#EF4444]/15 text-[#FCA5A5]'
+                    : subscriptionStatus?.active && subscriptionStatus?.linked
+                    ? subscriptionStatus.estado === 'en_gracia'
+                      ? 'bg-[#F59E0B]/15 text-[#FCD34D]'
+                      : 'bg-[#10B981]/15 text-[#10B981]'
+                    : subscriptionStatus?.estado === 'pendiente_pago' ||
+                      subscriptionStatus?.estado === 'vencido' ||
+                      commercialAccount?.estado === 'pendiente_pago'
+                    ? 'bg-[#F59E0B]/15 text-[#FCD34D]'
                     : 'bg-[#18263E] text-[#CBD5E1]'
                 }`}
               >
-                {commercialUser
-                  ? subscriptionStatus?.active && subscriptionStatus?.linked
-                    ? 'Activa'
-                    : commercialAccount?.estado === 'cancelado'
-                    ? 'Dada de baja'
-                    : commercialAccount?.estado === 'pendiente_pago'
-                    ? 'Pendiente de pago'
-                    : 'En sesión'
+                {subscriptionStatus?.verification === 'unavailable' ||
+                subscriptionStatus?.estado === 'desconocido'
+                  ? 'Sin verificar'
+                  : subscriptionStatus?.estado === 'conflicto_cuenta'
+                  ? 'Conflicto de cuenta'
+                  : subscriptionStatus?.active && subscriptionStatus?.linked
+                  ? subscriptionStatus.estado === 'en_gracia'
+                    ? 'En gracia'
+                    : 'Activa'
+                  : subscriptionStatus?.estado === 'cancelado' ||
+                    commercialAccount?.estado === 'cancelado'
+                  ? 'Cancelada'
+                  : subscriptionStatus?.estado === 'suspendido'
+                  ? 'Suspendida'
+                  : subscriptionStatus?.estado === 'pendiente_pago' ||
+                    commercialAccount?.estado === 'pendiente_pago'
+                  ? 'Pendiente de pago'
+                  : subscriptionStatus?.estado === 'vencido'
+                  ? 'Vencida'
+                  : !subscriptionStatus?.linked || subscriptionStatus?.estado === 'sin_vincular'
+                  ? 'Sin vincular'
+                  : commercialUser
+                  ? 'En sesión'
                   : identity.subscriptionUid
                   ? 'Vinculada vía Blogger'
                   : 'Sin vincular'}
               </span>
             </div>
+
+            {subscriptionStatus && !subscriptionStatus.active && subscriptionStatus.reason && (
+              <p className="text-[11px] text-[#FDE68A] leading-relaxed">
+                {subscriptionStatus.reason}
+              </p>
+            )}
 
             {commercialUser ? (
               <div className="space-y-2.5 text-xs">
@@ -536,7 +573,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="text-[11px] text-[#94A3B8]">
                     {identity.subscriptionUid === commercialUser.uid
                       ? 'Este dispositivo está vinculado a esta misma cuenta VEL.'
-                      : 'Sincronizando vínculo de este dispositivo con tu cuenta...'}
+                      : 'Dispositivo pendiente de vinculación con esta cuenta VEL.'}
                   </div>
                 </div>
 
@@ -567,7 +604,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {onSignOutAccount && (
                     <button
                       type="button"
-                      onClick={() => void onSignOutAccount()}
+                      onClick={() => {
+                        setAccountFeedback(null);
+                        setAccountEmailSent(null);
+                        setShowDeactivateForm(false);
+                        setDeactivateKeyword('');
+                        void onSignOutAccount();
+                      }}
                       className="min-h-[36px] px-3 rounded-xl bg-[#18263E] text-[#CBD5E1] hover:text-white text-xs font-semibold cursor-pointer"
                     >
                       Cerrar sesión de cuenta

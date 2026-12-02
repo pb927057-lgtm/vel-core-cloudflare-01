@@ -116,6 +116,9 @@ export function App() {
   const [pairingInput, setPairingInput] = useState('');
   const [pairingCountdown, setPairingCountdown] = useState(0);
   const [copiedCode, setCopiedCode] = useState(false);
+  const coreAutoOfferAttemptedRef = useRef(false);
+  const previousCommercialUidRef = useRef<string | null>(auth.currentUser?.uid ?? null);
+  const recentDeactivationRef = useRef(false);
 
   const [relayConfig, setRelayConfig] = useState<RelayServerConfigResponse>(() =>
     getCompiledOrDefaultRelayConfig()
@@ -167,6 +170,13 @@ export function App() {
       return param;
     }
     return null;
+  });
+  const [paymentVerificationState, setPaymentVerificationState] = useState<
+    'idle' | 'verifying' | 'confirmed_active' | 'pending_webhook' | 'unavailable'
+  >(() => {
+    if (typeof window === 'undefined') return 'idle';
+    const param = new URLSearchParams(window.location.search).get('pago_retorno');
+    return param === 'aprobado' ? 'verifying' : 'idle';
   });
 
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
@@ -236,7 +246,21 @@ export function App() {
       } catch {}
     }
 
+    const resolvePaymentVerification = (sub: SubscriptionRuntimeStatus | null | undefined) => {
+      if (!sub) return;
+      if (sub.verification === 'unavailable' || sub.estado === 'desconocido') {
+        setPaymentVerificationState('unavailable');
+        return;
+      }
+      if (sub.active) {
+        setPaymentVerificationState('confirmed_active');
+      } else {
+        setPaymentVerificationState('pending_webhook');
+      }
+    };
+
     const bootstrap = async () => {
+      let latestSub: SubscriptionRuntimeStatus | null = null;
       try {
         if (rawVelPass) {
           await savePendingSubscriptionPass(rawVelPass);
@@ -253,15 +277,20 @@ export function App() {
             const bindRes = await bindSubscriptionPassToExistingDevice(rawVelPass).catch(() => null);
             if (!active) return;
             if (bindRes?.identity) setIdentity(bindRes.identity);
-            if (bindRes?.subscriptionStatus) setSessionSubStatus(bindRes.subscriptionStatus);
+            if (bindRes?.subscriptionStatus) {
+              latestSub = bindRes.subscriptionStatus;
+              setSessionSubStatus(bindRes.subscriptionStatus);
+            }
           }
 
-          syncPersistedDeviceSession()
-            .then((syncRes) => {
-              if (!active || !syncRes) return;
+          try {
+            const syncRes = await syncPersistedDeviceSession();
+            if (!active) return;
+            if (syncRes) {
               setIdentity(syncRes.identity);
               manager.setRole(syncRes.identity.role);
               if (syncRes.subscriptionStatus) {
+                latestSub = syncRes.subscriptionStatus;
                 setSessionSubStatus(syncRes.subscriptionStatus);
               }
               if (!syncRes.synced && syncRes.error) {
@@ -269,15 +298,38 @@ export function App() {
               } else {
                 setSetupError(null);
               }
-            })
-            .catch(() => {});
+            }
+          } catch {}
         } else {
           setIsLoading(false);
+        }
+
+        if (paymentReturnStatus === 'aprobado' && active) {
+          if (auth.currentUser) {
+            try {
+              const token = await auth.currentUser.getIdToken(true);
+              const accountRes = await fetchCommercialAccountStatus(token);
+              if (!active) return;
+              if (accountRes.account) setCommercialAccount(accountRes.account);
+              if (accountRes.subscriptionStatus) {
+                latestSub = accountRes.subscriptionStatus;
+                setSessionSubStatus(accountRes.subscriptionStatus);
+              }
+            } catch {}
+          }
+          if (latestSub) {
+            resolvePaymentVerification(latestSub);
+          } else {
+            setPaymentVerificationState('pending_webhook');
+          }
         }
       } catch (err: any) {
         if (!active) return;
         setSetupError(err?.message || 'Error leyendo la configuración local.');
         setIsLoading(false);
+        if (paymentReturnStatus === 'aprobado') {
+          setPaymentVerificationState('unavailable');
+        }
       }
     };
 
@@ -285,33 +337,72 @@ export function App() {
 
     const syncCommercialUser = async (user: User | null) => {
       if (!active) return;
+      const prevUid = previousCommercialUidRef.current;
+      previousCommercialUidRef.current = user?.uid ?? null;
       setCommercialUser(user);
       if (!user) {
+        if (recentDeactivationRef.current) {
+          return;
+        }
         setCommercialAccount(null);
+        if (prevUid !== null) {
+          setSessionSubStatus(null);
+          setReactivateNotice(null);
+          setNeedsEmailLinkConfirmation(false);
+        }
         return;
       }
+
+      recentDeactivationRef.current = false;
+      const accountChanged = prevUid !== user.uid;
+      if (accountChanged) {
+        setCommercialAccount(null);
+        setSessionSubStatus(null);
+        setReactivateNotice(null);
+        if (prevUid !== null) {
+          relayClientRef.current?.clearSubscriptionStatus();
+        }
+      }
+
       try {
         const token = await user.getIdToken(true);
-        if (!active || !token) return;
+        if (!active || !token || recentDeactivationRef.current) return;
+        let resolvedSub: SubscriptionRuntimeStatus | null = null;
         const regRes = await registerCommercialAccount(token);
-        if (!active) return;
+        if (!active || recentDeactivationRef.current) return;
         if (regRes.success) {
           if (regRes.account) setCommercialAccount(regRes.account);
-          if (regRes.subscriptionStatus) setSessionSubStatus(regRes.subscriptionStatus);
+          if (regRes.subscriptionStatus) {
+            resolvedSub = regRes.subscriptionStatus;
+            setSessionSubStatus(regRes.subscriptionStatus);
+          }
+        } else {
+          setCommercialAccount(null);
+          setSessionSubStatus(null);
         }
         const currentDevice = await loadPersistedDeviceIdentity();
+        if (!active || recentDeactivationRef.current) return;
         if (
-          active &&
           currentDevice &&
           currentDevice.registrationStatus !== 'pending_local' &&
           currentDevice.registrationStatus !== 'revoked' &&
           currentDevice.subscriptionUid !== user.uid
         ) {
           const bindRes = await bindCommercialAccountToDevice(token);
-          if (active && bindRes.success && bindRes.identity) {
+          if (active && !recentDeactivationRef.current && bindRes.success && bindRes.identity) {
             setIdentity(bindRes.identity);
-            if (bindRes.subscriptionStatus) setSessionSubStatus(bindRes.subscriptionStatus);
+            if (bindRes.subscriptionStatus) {
+              resolvedSub = bindRes.subscriptionStatus;
+              setSessionSubStatus(bindRes.subscriptionStatus);
+            }
+            relayClientRef.current?.clearSubscriptionStatus();
+            relayClientRef.current?.forceReconnect();
           }
+        } else if (active && !recentDeactivationRef.current && accountChanged && prevUid !== null) {
+          relayClientRef.current?.forceReconnect();
+        }
+        if (paymentReturnStatus === 'aprobado' && resolvedSub) {
+          resolvePaymentVerification(resolvedSub);
         }
       } catch {}
     };
@@ -421,10 +512,44 @@ export function App() {
     };
   }, [identity, relayConfig.wssUrl]);
 
+  const effectiveSubStatus =
+    sessionSubStatus?.estado === 'cancelado' &&
+    (!relaySnap.subscriptionStatus || relaySnap.subscriptionStatus.estado !== 'cancelado')
+      ? sessionSubStatus
+      : relaySnap.subscriptionStatus ?? sessionSubStatus;
+  const isSubscriptionVerifiedActive = Boolean(effectiveSubStatus?.active === true);
+  const isSubscriptionBlocked = Boolean(effectiveSubStatus && !effectiveSubStatus.active);
+  const hasBlockingPairingError =
+    Boolean(relaySnap.lastError) && relaySnap.lastPairingErrorCode !== 'OFFER_EXPIRED';
+
+  // Mantener sincronizada la verificación real de pago tras retorno del navegador
+  useEffect(() => {
+    if (paymentReturnStatus !== 'aprobado' || !effectiveSubStatus) return;
+    if (effectiveSubStatus.verification === 'unavailable' || effectiveSubStatus.estado === 'desconocido') {
+      setPaymentVerificationState('unavailable');
+    } else if (effectiveSubStatus.active) {
+      setPaymentVerificationState('confirmed_active');
+    } else {
+      setPaymentVerificationState('pending_webhook');
+    }
+  }, [paymentReturnStatus, effectiveSubStatus]);
+
+  const isPairingCodeExpired =
+    Boolean(relaySnap.pairingSession) &&
+    (relaySnap.pairingSession!.stage === 'EXPIRED' ||
+      (relaySnap.pairingSession!.stage === 'OFFERING' &&
+        pairingCountdown <= 0 &&
+        relaySnap.pairingSession!.expiresAt <= Date.now()));
+
   // Contador del código de conexión
   useEffect(() => {
     const session = relaySnap.pairingSession;
-    if (!session || session.stage === 'CONFIRMED' || session.stage === 'CANCELLED') {
+    if (
+      !session ||
+      session.stage === 'CONFIRMED' ||
+      session.stage === 'CANCELLED' ||
+      session.stage === 'EXPIRED'
+    ) {
       setPairingCountdown(0);
       return;
     }
@@ -434,7 +559,14 @@ export function App() {
     };
     tick();
     const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
+    const expiryTimer = setTimeout(
+      tick,
+      Math.min(Math.max(0, session.expiresAt - Date.now()) + 25, 2_147_483_647)
+    );
+    return () => {
+      clearInterval(timer);
+      clearTimeout(expiryTimer);
+    };
   }, [relaySnap.pairingSession]);
 
   // Si un código se confirma en Paso 3, pasar automáticamente al Panel Principal
@@ -445,22 +577,71 @@ export function App() {
     }
   }, [manualPairingStep, relaySnap.pairingSession?.stage]);
 
-  // En VEL CORE dentro de Paso 3, generar el código automáticamente apenas esté autenticado en Relay
+  // Reiniciar el control de generación al salir de la pantalla de conexión o cambiar de rol
+  useEffect(() => {
+    if (!manualPairingStep || identity?.role !== 'CORE') {
+      coreAutoOfferAttemptedRef.current = false;
+    }
+  }, [manualPairingStep, identity?.role]);
+
+  // En VEL CORE dentro de Paso 3, generar un único código al entrar si está autenticado, con suscripción activa confirmada y sin errores bloqueantes
   useEffect(() => {
     if (
-      manualPairingStep &&
-      identity?.role === 'CORE' &&
-      (relaySnap.connectionState === 'AUTHENTICATED' || relaySnap.connectionState === 'LINKED') &&
-      (!relaySnap.pairingSession ||
-        relaySnap.pairingSession.stage === 'CANCELLED' ||
-        relaySnap.pairingSession.stage === 'EXPIRED' ||
-        relaySnap.pairingSession.stage === 'CONFIRMED')
+      !manualPairingStep ||
+      !isSubscriptionVerifiedActive ||
+      hasBlockingPairingError ||
+      identity?.role !== 'CORE' ||
+      (relaySnap.connectionState !== 'AUTHENTICATED' && relaySnap.connectionState !== 'LINKED')
     ) {
-      relayClientRef.current?.startCorePairingOffer();
+      return;
     }
-  }, [manualPairingStep, identity?.role, relaySnap.connectionState, relaySnap.pairingSession]);
+
+    const session = relaySnap.pairingSession;
+    if (session && session.stage === 'OFFERING' && session.expiresAt > Date.now()) {
+      coreAutoOfferAttemptedRef.current = true;
+      return;
+    }
+
+    if (
+      session &&
+      (session.stage === 'CANCELLED' ||
+        session.stage === 'CONFIRMED' ||
+        session.stage === 'EXPIRED' ||
+        session.stage === 'OFFERING')
+    ) {
+      coreAutoOfferAttemptedRef.current = true;
+      return;
+    }
+
+    if (coreAutoOfferAttemptedRef.current) {
+      return;
+    }
+
+    coreAutoOfferAttemptedRef.current = true;
+    relayClientRef.current?.startCorePairingOffer();
+  }, [
+    manualPairingStep,
+    identity?.role,
+    relaySnap.connectionState,
+    relaySnap.pairingSession,
+    isSubscriptionVerifiedActive,
+    hasBlockingPairingError
+  ]);
+
+  const handleManualNewPairingCode = () => {
+    if (
+      !isSubscriptionVerifiedActive ||
+      identity?.role !== 'CORE' ||
+      (relaySnap.connectionState !== 'AUTHENTICATED' && relaySnap.connectionState !== 'LINKED')
+    ) {
+      return;
+    }
+    coreAutoOfferAttemptedRef.current = true;
+    relayClientRef.current?.startCorePairingOffer({ force: true });
+  };
 
   const openPairingStep = () => {
+    coreAutoOfferAttemptedRef.current = false;
     relayClientRef.current?.resetPairingSession();
     setPairingInput('');
     setManualPairingStep(true);
@@ -532,27 +713,83 @@ export function App() {
     if (isReactivating) return;
     setIsReactivating(true);
     setReactivateNotice(null);
+    if (paymentReturnStatus === 'aprobado') {
+      setPaymentVerificationState('verifying');
+    }
     try {
+      let latestSub: SubscriptionRuntimeStatus | null = null;
       const syncRes = await syncPersistedDeviceSession();
       if (syncRes) {
         setIdentity(syncRes.identity);
         transferManagerRef.current?.setRole(syncRes.identity.role);
         if (syncRes.subscriptionStatus) {
+          latestSub = syncRes.subscriptionStatus;
           setSessionSubStatus(syncRes.subscriptionStatus);
         }
+      }
+      if (auth.currentUser) {
+        try {
+          const token = await auth.currentUser.getIdToken(true);
+          const accountRes = await fetchCommercialAccountStatus(token);
+          if (accountRes.account) setCommercialAccount(accountRes.account);
+          if (accountRes.subscriptionStatus) {
+            latestSub = accountRes.subscriptionStatus;
+            setSessionSubStatus(accountRes.subscriptionStatus);
+          }
+          const bindRes = await bindCommercialAccountToDevice(token);
+          if (bindRes.success && bindRes.identity) {
+            setIdentity(bindRes.identity);
+            if (bindRes.subscriptionStatus) {
+              latestSub = bindRes.subscriptionStatus;
+              setSessionSubStatus(bindRes.subscriptionStatus);
+            }
+          }
+        } catch {}
       }
       if (relayConfig.configured && relayConfig.wssUrl) {
         relayClientRef.current?.forceReconnect();
       }
-      if (syncRes?.subscriptionStatus?.linked && !syncRes.subscriptionStatus.active) {
+      if (paymentReturnStatus === 'aprobado') {
+        if (!latestSub) {
+          setPaymentVerificationState('pending_webhook');
+        } else if (latestSub.verification === 'unavailable' || latestSub.estado === 'desconocido') {
+          setPaymentVerificationState('unavailable');
+        } else if (latestSub.active) {
+          setPaymentVerificationState('confirmed_active');
+        } else {
+          setPaymentVerificationState('pending_webhook');
+        }
+      }
+
+      if (!latestSub || latestSub.verification === 'unavailable' || latestSub.estado === 'desconocido') {
         setReactivateNotice(
-          'Aún no vemos acreditada tu renovación en Mercado Pago. Si acabas de pagar, espera unos segundos y toca "Ya pagué — Reactivar".'
+          latestSub?.reason ||
+            'No se pudo confirmar la suscripción con el servidor en este momento. Intenta de nuevo en unos segundos.'
         );
-      } else if (syncRes?.subscriptionStatus?.active) {
-        setReactivateNotice('¡Suscripción reactivada por 30 días! Tus teléfonos continúan funcionando normalmente.');
+      } else if (latestSub.active) {
+        setReactivateNotice(
+          'Suscripción activa confirmada en el servidor. Tus teléfonos continúan funcionando normalmente.'
+        );
         setTimeout(() => setReactivateNotice(null), 5000);
+      } else if (latestSub.estado === 'conflicto_cuenta') {
+        setReactivateNotice(
+          latestSub.reason ||
+            'Ambos teléfonos deben pertenecer a la misma cuenta VEL con suscripción activa.'
+        );
+      } else if (!latestSub.linked || latestSub.estado === 'sin_vincular') {
+        setReactivateNotice(
+          'Este dispositivo aún no tiene una suscripción vinculada en el servidor. Inicia sesión con tu cuenta VEL o accede desde Blogger.'
+        );
+      } else {
+        setReactivateNotice(
+          latestSub.reason ||
+            'Aún no vemos acreditada tu suscripción en Mercado Pago. Si acabas de pagar, espera unos segundos y vuelve a verificar.'
+        );
       }
     } catch {
+      if (paymentReturnStatus === 'aprobado') {
+        setPaymentVerificationState('unavailable');
+      }
       setReactivateNotice('No se pudo verificar el estado ahora. Comprueba tu conexión e inténtalo de nuevo.');
     } finally {
       setIsReactivating(false);
@@ -658,8 +895,27 @@ export function App() {
   const isPaired = identity?.registrationStatus === 'paired' && Boolean(identity?.pairedPeerDeviceId);
   const isRevoked = identity?.registrationStatus === 'revoked' || relaySnap.connectionState === 'REVOKED';
   const isPeerOnline = isOnline && relaySnap.connectionState === 'LINKED' && relaySnap.peerOnline;
-  const effectiveSubStatus = relaySnap.subscriptionStatus ?? sessionSubStatus;
-  const isSubscriptionPaused = Boolean(effectiveSubStatus?.linked && !effectiveSubStatus.active);
+  const subTitle =
+    effectiveSubStatus?.verification === 'unavailable' || effectiveSubStatus?.estado === 'desconocido'
+      ? 'No se pudo verificar la suscripción'
+      : effectiveSubStatus?.estado === 'conflicto_cuenta'
+      ? 'Dispositivos en cuentas VEL distintas'
+      : !effectiveSubStatus?.linked || effectiveSubStatus?.estado === 'sin_vincular'
+      ? 'Suscripción requerida para conectar y enviar'
+      : effectiveSubStatus?.estado === 'pendiente_pago'
+      ? 'Pago pendiente de acreditación'
+      : effectiveSubStatus?.estado === 'suspendido'
+      ? 'Suscripción suspendida'
+      : effectiveSubStatus?.estado === 'cancelado'
+      ? 'Suscripción cancelada'
+      : 'Suscripción mensual vencida';
+  const subDescription =
+    effectiveSubStatus?.reason ||
+    (effectiveSubStatus?.estado === 'conflicto_cuenta'
+      ? 'VEL CORE y VEL MÓVIL deben pertenecer a la misma cuenta VEL con suscripción activa.'
+      : !effectiveSubStatus?.linked || effectiveSubStatus?.estado === 'sin_vincular'
+      ? 'Instalar y configurar cada teléfono es libre, pero necesitas una suscripción activa en Blogger en ambos teléfonos para emparejar o transferir.'
+      : 'Tus fotos, archivos y notas guardados en este teléfono siguen intactos y tu vinculación no se borrará. Regulariza tu suscripción en Blogger para operar entre tus teléfonos.');
   const connectionDisplay = getVelConnectionDisplayStatus({
     isNetworkOnline: isOnline,
     connectionState: relaySnap.connectionState,
@@ -744,26 +1000,55 @@ export function App() {
         {paymentReturnStatus && (
           <div
             className={`mb-4 p-4 rounded-2xl border flex items-start justify-between gap-3 ${
-              paymentReturnStatus === 'aprobado'
+              paymentReturnStatus === 'aprobado' && paymentVerificationState === 'confirmed_active'
                 ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#A7F3D0]'
+                : paymentReturnStatus === 'aprobado' && paymentVerificationState === 'unavailable'
+                ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#FCA5A5]'
                 : 'bg-[#F59E0B]/15 border-[#F59E0B]/40 text-[#FDE68A]'
             }`}
           >
-            <div className="text-xs leading-relaxed">
-              <strong className="block text-sm text-white mb-0.5">
-                {paymentReturnStatus === 'aprobado'
-                  ? '¡Suscripción activada por 30 días!'
-                  : paymentReturnStatus === 'pendiente'
-                  ? 'Pago pendiente de acreditación'
-                  : 'Pago cancelado'}
-              </strong>
-              <span>
-                {paymentReturnStatus === 'aprobado'
-                  ? 'Tu pago en Mercado Pago quedó registrado. Instala VEL en este teléfono para usarla cuando quieras.'
-                  : paymentReturnStatus === 'pendiente'
-                  ? 'En cuanto Mercado Pago confirme tu pago, el acceso en Blogger quedará habilitado automáticamente.'
-                  : 'No se completó el cobro. Puedes reintentar desde el portal de VEL en Blogger.'}
-              </span>
+            <div className="text-xs leading-relaxed space-y-2">
+              <div>
+                <strong className="block text-sm text-white mb-0.5">
+                  {paymentReturnStatus === 'aprobado'
+                    ? paymentVerificationState === 'confirmed_active'
+                      ? '¡Suscripción activada por 30 días!'
+                      : paymentVerificationState === 'verifying'
+                      ? 'Verificando acreditación del pago...'
+                      : paymentVerificationState === 'unavailable'
+                      ? 'No se pudo confirmar la acreditación ahora'
+                      : 'Pago recibido — confirmando acreditación'
+                    : paymentReturnStatus === 'pendiente'
+                    ? 'Pago pendiente de acreditación'
+                    : 'Pago cancelado'}
+                </strong>
+                <span>
+                  {paymentReturnStatus === 'aprobado'
+                    ? paymentVerificationState === 'confirmed_active'
+                      ? 'Confirmamos tu pago en el servidor de VEL. Ya puedes conectar tus teléfonos y transferir datos.'
+                      : paymentVerificationState === 'verifying'
+                      ? 'Estamos consultando el estado real de tu suscripción en el servidor antes de habilitar la operación.'
+                      : paymentVerificationState === 'unavailable'
+                      ? 'El servidor no pudo verificar el estado en este momento. Toca "Verificar acreditación ahora" en unos segundos.'
+                      : 'Mercado Pago devolvió el retorno del pago, pero la acreditación todavía figura pendiente en el servidor o este dispositivo aún no está vinculado a tu cuenta.'
+                    : paymentReturnStatus === 'pendiente'
+                    ? 'En cuanto Mercado Pago confirme tu pago, la suscripción quedará habilitada en el servidor.'
+                    : 'No se completó el cobro. Puedes reintentar desde el portal de VEL en Blogger.'}
+                </span>
+              </div>
+              {paymentReturnStatus === 'aprobado' && paymentVerificationState !== 'confirmed_active' && (
+                <button
+                  type="button"
+                  disabled={isReactivating || paymentVerificationState === 'verifying'}
+                  onClick={() => void handleReactivateSubscription()}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[#18263E] hover:bg-[#22324C] border border-[#22324C] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {(isReactivating || paymentVerificationState === 'verifying') && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>Verificar acreditación ahora</span>
+                </button>
+              )}
             </div>
             <button
               type="button"
@@ -946,12 +1231,10 @@ export function App() {
                 </div>
               </div>
 
-              {isSubscriptionPaused && (
+              {isSubscriptionBlocked && (
                 <div className="p-4 rounded-2xl bg-[#F59E0B]/15 border border-[#F59E0B]/40 space-y-2.5 text-xs text-[#FDE68A]">
-                  <strong className="block text-sm text-white">Suscripción mensual vencida</strong>
-                  <p className="leading-relaxed">
-                    Tus archivos y copias locales siguen intactos, pero necesitas renovar tu mes en Blogger con Mercado Pago para conectar o enviar entre tus teléfonos.
-                  </p>
+                  <strong className="block text-sm text-white">{subTitle}</strong>
+                  <p className="leading-relaxed">{subDescription}</p>
                   <div className="flex flex-wrap gap-2">
                     <a
                       href={OFFICIAL_BLOGGER_URL}
@@ -959,7 +1242,7 @@ export function App() {
                       rel="noopener noreferrer"
                       className="min-h-[40px] px-3.5 rounded-xl bg-[#00CFE8] text-[#0B1220] font-extrabold text-xs inline-flex items-center justify-center"
                     >
-                      Renovar en Blogger
+                      Ir a Blogger
                     </a>
                     <button
                       type="button"
@@ -968,7 +1251,7 @@ export function App() {
                       className="min-h-[40px] px-3.5 rounded-xl bg-[#18263E] hover:bg-[#22324C] border border-[#22324C] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       {isReactivating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>Ya pagué — Reactivar</span>
+                      <span>Ya pagué — Verificar estado</span>
                     </button>
                   </div>
                 </div>
@@ -1004,7 +1287,7 @@ export function App() {
                   </div>
                 )}
 
-              {relaySnap.lastError && !isSubscriptionPaused && (
+              {hasBlockingPairingError && !isSubscriptionBlocked && (
                 <div className="p-3 rounded-2xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#FCA5A5]">
                   {relaySnap.lastError}
                 </div>
@@ -1012,7 +1295,8 @@ export function App() {
 
               {isCore ? (
                 <div className="space-y-4 text-center">
-                  {relaySnap.pairingSession &&
+                  {isSubscriptionVerifiedActive &&
+                  relaySnap.pairingSession &&
                   relaySnap.pairingSession.stage === 'OFFERING' &&
                   pairingCountdown > 0 ? (
                     <div className="p-5 rounded-2xl bg-[#0B1220] border border-[#00CFE8]/40 space-y-3">
@@ -1035,8 +1319,9 @@ export function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => relayClientRef.current?.startCorePairingOffer()}
-                          className="flex-1 min-h-[44px] rounded-xl bg-[#18263E] hover:bg-[#22324C] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          disabled={!isSubscriptionVerifiedActive}
+                          onClick={handleManualNewPairingCode}
+                          className="flex-1 min-h-[44px] rounded-xl bg-[#18263E] hover:bg-[#22324C] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <RefreshCw className="w-4 h-4 text-[#00CFE8]" />
                           <span>Nuevo código</span>
@@ -1045,17 +1330,39 @@ export function App() {
                     </div>
                   ) : (
                     <div className="p-5 rounded-2xl bg-[#0B1220] border border-[#22324C] space-y-3">
-                      <Loader2 className="w-7 h-7 text-[#00CFE8] animate-spin mx-auto" />
+                      {isSubscriptionVerifiedActive &&
+                        !hasBlockingPairingError &&
+                        !isPairingCodeExpired &&
+                        relaySnap.pairingSession?.stage !== 'CANCELLED' && (
+                          <Loader2 className="w-7 h-7 text-[#00CFE8] animate-spin mx-auto" />
+                        )}
                       <p className="text-xs text-[#CBD5E1]">
-                        {relaySnap.connectionState === 'AUTHENTICATED' ||
-                        relaySnap.connectionState === 'LINKED'
+                        {isSubscriptionBlocked
+                          ? 'Se requiere una suscripción activa para generar el código.'
+                          : !isSubscriptionVerifiedActive &&
+                            (relaySnap.connectionState === 'AUTHENTICATED' ||
+                              relaySnap.connectionState === 'LINKED')
+                          ? 'Se requiere verificar una suscripción activa en el servidor para generar el código.'
+                          : hasBlockingPairingError
+                          ? 'No se pudo generar el código automáticamente.'
+                          : isPairingCodeExpired
+                          ? 'El código expiró (dura 5 minutos). Genera uno nuevo cuando estés listo.'
+                          : relaySnap.pairingSession?.stage === 'CANCELLED'
+                          ? 'La sesión de emparejamiento se canceló. Genera un nuevo código para reintentar.'
+                          : relaySnap.connectionState === 'AUTHENTICATED' ||
+                            relaySnap.connectionState === 'LINKED'
                           ? 'Generando código...'
                           : 'Conectando con el servidor VEL...'}
                       </p>
                       <button
                         type="button"
-                        onClick={() => relayClientRef.current?.startCorePairingOffer()}
-                        className="w-full min-h-[44px] rounded-xl bg-[#00CFE8] text-[#0B1220] font-bold text-xs cursor-pointer"
+                        disabled={
+                          !isSubscriptionVerifiedActive ||
+                          (relaySnap.connectionState !== 'AUTHENTICATED' &&
+                            relaySnap.connectionState !== 'LINKED')
+                        }
+                        onClick={handleManualNewPairingCode}
+                        className="w-full min-h-[44px] rounded-xl bg-[#00CFE8] disabled:opacity-50 disabled:cursor-not-allowed text-[#0B1220] font-bold text-xs cursor-pointer"
                       >
                         Generar código ahora
                       </button>
@@ -1191,18 +1498,14 @@ export function App() {
                 </div>
               )}
 
-            {/* Aviso si venció el período mensual (sin borrar nada local) */}
-            {!isRevoked && isSubscriptionPaused && (
+            {/* Aviso comercial sin borrar nada local ni revocar vinculación */}
+            {!isRevoked && isSubscriptionBlocked && (
               <div className="p-4 rounded-2xl bg-[#F59E0B]/15 border border-[#F59E0B]/45 space-y-3">
                 <div className="flex items-start gap-3">
                   <AlertTriangle className="w-5 h-5 text-[#F59E0B] shrink-0 mt-0.5" />
                   <div className="text-xs text-[#FDE68A] space-y-1">
-                    <strong className="block text-sm text-white">
-                      Suscripción mensual vencida — Envío pausado
-                    </strong>
-                    <p className="leading-relaxed">
-                      Tus fotos, archivos y notas guardados en este teléfono siguen 100% seguros aquí y no se borrarán. Renueva 30 días en Blogger con Mercado Pago para reactivar el envío al instante sin volver a instalar ni vincular.
-                    </p>
+                    <strong className="block text-sm text-white">{subTitle}</strong>
+                    <p className="leading-relaxed">{subDescription}</p>
                     {reactivateNotice && (
                       <p className="text-white font-semibold pt-1">{reactivateNotice}</p>
                     )}
@@ -1215,7 +1518,7 @@ export function App() {
                     rel="noopener noreferrer"
                     className="min-h-[44px] px-4 rounded-xl bg-[#00CFE8] hover:bg-[#00b8ce] text-[#0B1220] font-extrabold text-xs inline-flex items-center justify-center"
                   >
-                    Renovar en Blogger
+                    Ir a Blogger
                   </a>
                   <button
                     type="button"
@@ -1224,13 +1527,13 @@ export function App() {
                     className="min-h-[44px] px-4 rounded-xl bg-[#18263E] hover:bg-[#22324C] border border-[#22324C] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {isReactivating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Ya pagué — Reactivar</span>
+                    <span>Ya pagué — Verificar estado</span>
                   </button>
                 </div>
               </div>
             )}
 
-            {reactivateNotice && !isSubscriptionPaused && (
+            {reactivateNotice && !isSubscriptionBlocked && (
               <div className="p-3 rounded-2xl bg-[#10B981]/15 border border-[#10B981]/40 text-xs text-[#A7F3D0]">
                 {reactivateNotice}
               </div>
@@ -1440,7 +1743,7 @@ export function App() {
                 </p>
                 <p className="text-xs text-[#94A3B8] max-w-xs leading-relaxed">
                   {isMovil
-                    ? 'Elige una foto, vídeo, archivo o nota arriba. Se guardará aquí y se enviará a tu VEL CORE.'
+                    ? 'Elige una foto, vídeo, archivo o nota arriba. Se guardará aquí en este teléfono y podrás enviarlo a tu VEL CORE cuando esté conectado y con suscripción activa.'
                     : 'Cuando envíes fotos, archivos o notas desde tu VEL MÓVIL, aparecerán guardados aquí.'}
                 </p>
               </div>
@@ -1721,30 +2024,56 @@ export function App() {
             }
           }}
           onSignOutAccount={async () => {
+            recentDeactivationRef.current = false;
+            previousCommercialUidRef.current = null;
             await logoutUser().catch(() => {});
             setCommercialUser(null);
             setCommercialAccount(null);
+            setSessionSubStatus(null);
+            setReactivateNotice(null);
+            setNeedsEmailLinkConfirmation(false);
           }}
           onDeactivateAccount={async (confirmText) => {
             if (!auth.currentUser) {
               return { success: false, error: 'Debes iniciar sesión primero.' };
             }
-            const token = await auth.currentUser.getIdToken(true);
-            const res = await requestAccountDeactivation(token, confirmText);
+            const deactivatedUid = auth.currentUser.uid;
+            let res;
+            try {
+              const token = await auth.currentUser.getIdToken(true);
+              res = await requestAccountDeactivation(token, confirmText);
+            } catch (err: any) {
+              return {
+                success: false,
+                error: err?.message || 'No se pudo confirmar la baja con el servidor.'
+              };
+            }
             if (res.success) {
-              if (res.revokedDeviceIds?.includes(identity.deviceId)) {
-                relayClientRef.current?.disconnect();
+              recentDeactivationRef.current = true;
+              const revokedThisDevice = Boolean(res.revokedDeviceIds?.includes(identity.deviceId));
+              if (revokedThisDevice) {
+                await relayClientRef.current?.applyConfirmedAccountDeactivation(true);
                 const updated = await loadPersistedDeviceIdentity();
                 if (updated) setIdentity(updated);
+              } else if (!identity.subscriptionUid || identity.subscriptionUid === deactivatedUid) {
+                await relayClientRef.current?.applyConfirmedAccountDeactivation(false);
               }
               setCommercialAccount((prev) =>
-                prev ? { ...prev, estado: 'cancelado', venceEl: null } : null
+                prev
+                  ? { ...prev, estado: 'cancelado', venceEl: null }
+                  : {
+                      uid: deactivatedUid,
+                      email: commercialUser?.email || '',
+                      estado: 'cancelado',
+                      venceEl: null
+                    }
               );
               setSessionSubStatus({
                 linked: true,
                 active: false,
                 estado: 'cancelado',
                 venceEl: null,
+                verification: 'verified',
                 reason: 'Cuenta dada de baja.'
               });
               await logoutUser().catch(() => {});

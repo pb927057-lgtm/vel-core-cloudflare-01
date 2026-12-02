@@ -156,6 +156,7 @@ export interface SubscriptionRuntimeStatus {
   estado?: string;
   venceEl?: string | null;
   reason?: string;
+  verification?: 'verified' | 'unavailable';
 }
 
 /**

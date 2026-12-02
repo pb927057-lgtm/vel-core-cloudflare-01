@@ -243,12 +243,61 @@ export class VelTransferManager {
         reason: 'Dispositivo revocado: no puede transferir información.'
       };
     }
-    if (snap.subscriptionStatus?.linked && !snap.subscriptionStatus.active) {
+
+    const sub = snap.subscriptionStatus;
+    if (!sub) {
       return {
         ok: false,
-        reason: 'Suscripción vencida — envío pausado. Guardado localmente.'
+        reason: 'Suscripción aún sin verificar con el servidor — guardado localmente. Toca Reintentar.'
       };
     }
+    if (sub.verification === 'unavailable' || sub.estado === 'desconocido') {
+      return {
+        ok: false,
+        reason:
+          sub.reason ||
+          'ESTADO DESCONOCIDO: no se pudo verificar la suscripción con el servidor. Guardado localmente.'
+      };
+    }
+    if (!sub.active) {
+      if (sub.estado === 'conflicto_cuenta') {
+        return {
+          ok: false,
+          reason:
+            sub.reason ||
+            'Conflicto de cuenta entre CORE y MÓVIL — guardado localmente. Toca Reintentar.'
+        };
+      }
+      if (!sub.linked || sub.estado === 'sin_vincular') {
+        return {
+          ok: false,
+          reason:
+            sub.reason ||
+            'Suscripción activa requerida para enviar — guardado localmente. Actívala y toca Reintentar.'
+        };
+      }
+      if (sub.estado === 'pendiente_pago') {
+        return {
+          ok: false,
+          reason:
+            sub.reason ||
+            'Pago pendiente de acreditación — guardado localmente. Toca Reintentar cuando se confirme.'
+        };
+      }
+      if (sub.estado === 'suspendido' || sub.estado === 'cancelado') {
+        return {
+          ok: false,
+          reason:
+            sub.reason ||
+            'Suscripción no activa — envío pausado. Guardado localmente.'
+        };
+      }
+      return {
+        ok: false,
+        reason: sub.reason || 'Suscripción vencida — envío pausado. Guardado localmente.'
+      };
+    }
+
     if (snap.connectionState !== 'LINKED' || !snap.peerOnline) {
       return {
         ok: false,
@@ -378,33 +427,6 @@ export class VelTransferManager {
     return this.store.getItem(itemId);
   }
 
-  /**
-   * Envío explícito de pendientes (solo cuando es invocado manualmente, nunca automático tras reconectar).
-   */
-  public async flushPendingQueue(): Promise<void> {
-    if (this.isDisposed || this.role !== 'TERMINAL') return;
-    const check = this.canSendImmediatelyNow();
-    if (!check.ok) {
-      return;
-    }
-
-    const all = await this.store.listItems();
-    const pending = all
-      .filter(
-        (item) =>
-          (item.syncStatus === 'pending' || item.syncStatus === 'sending') &&
-          !this.inFlightItemIds.has(item.id)
-      )
-      .sort((a, b) => a.createdAt - b.createdAt);
-
-    for (const summary of pending) {
-      if (this.isDisposed) break;
-      const liveCheck = this.canSendImmediatelyNow();
-      if (!liveCheck.ok) break;
-      await this.enqueueSendItem(summary.id);
-    }
-  }
-
   private waitForItemAck(itemId: string, timeoutMs = 20_000) {
     return new Promise<{
       ok: boolean;
@@ -449,6 +471,52 @@ export class VelTransferManager {
       return {
         syncStatus: 'error',
         message: rawError || 'Falló el cifrado E2EE; no se envió información.'
+      };
+    }
+    if (reason === 'SUBSCRIPTION_REQUIRED') {
+      return {
+        syncStatus: 'pending',
+        message:
+          rawError ||
+          'Suscripción activa requerida para enviar — guardado localmente. Toca Reintentar cuando esté activa.'
+      };
+    }
+    if (reason === 'SUBSCRIPTION_EXPIRED') {
+      return {
+        syncStatus: 'pending',
+        message:
+          rawError ||
+          'Suscripción no activa — envío pausado. Guardado localmente. Toca Reintentar tras renovar.'
+      };
+    }
+    if (reason === 'SUBSCRIPTION_ACCOUNT_MISMATCH') {
+      return {
+        syncStatus: 'pending',
+        message:
+          rawError ||
+          'CORE y MÓVIL deben pertenecer a la misma cuenta VEL activa. Guardado localmente.'
+      };
+    }
+    if (reason === 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE') {
+      return {
+        syncStatus: 'pending',
+        message:
+          rawError ||
+          'ESTADO DESCONOCIDO: no se pudo verificar la suscripción con el servidor. Toca Reintentar.'
+      };
+    }
+    if (reason === 'NOT_LINKED') {
+      return {
+        syncStatus: 'pending',
+        message: rawError || 'Los teléfonos no están vinculados en el servidor. Guardado localmente.'
+      };
+    }
+    if (reason === 'RECIPIENT_OFFLINE') {
+      return {
+        syncStatus: 'pending',
+        message:
+          rawError ||
+          'El otro teléfono no está conectado ahora. Guardado localmente. Toca Reintentar cuando esté en línea.'
       };
     }
     if (reason === 'ROUTE_TIMEOUT') {

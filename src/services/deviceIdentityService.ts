@@ -157,7 +157,7 @@ export async function loadPersistedDeviceIdentity(
  * 2. Genera identificador aleatorio y claves Web Crypto API no exportables.
  * 3. Persiste localmente de inmediato para proteger las claves en el navegador.
  * 4. Autentica de forma anónima con Firebase Auth técnico.
- * 5. Registra la identidad y claves públicas en Firestore mediante Cloudflare Pages Function (/api/register-device).
+ * 5. Registra la identidad y claves públicas en Firestore mediante Cloudflare Worker (/api/register-device).
  */
 export async function setupNewDeviceIdentity(
   role: DeviceRole,
@@ -260,7 +260,7 @@ export async function setupNewDeviceIdentity(
     detail: 'Sesión técnica autenticada en Firebase (sin contraseña).'
   };
 
-  // Paso 4: Registro seguro en Firestore vía Cloudflare Pages Function (/api/register-device)
+  // Paso 4: Registro seguro en Firestore vía Cloudflare Worker (/api/register-device)
   steps[3] = {
     step: 'backend_register',
     status: 'in_progress',
@@ -368,7 +368,7 @@ async function registerLocalIdentityOnServer(
     const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
     if (contentType.includes('text/html')) {
       const errMsg =
-        'El endpoint /api/register-device no está activo en este despliegue estático. Para registrar el dispositivo en Firestore se requiere Cloudflare Pages Functions con FIREBASE_SERVICE_ACCOUNT.';
+        'El endpoint /api/register-device no está activo en este despliegue estático. Para registrar el dispositivo en Firestore se requiere Cloudflare Workers con FIREBASE_SERVICE_ACCOUNT.';
       const updated: LocalDeviceIdentityRecord = {
         ...localRecord,
         lastServerError: errMsg,
@@ -604,7 +604,7 @@ export async function syncPersistedDeviceSession(
       return {
         synced: false,
         identity: toIdentitySummary(existing),
-        error: 'El endpoint /api/device-session no está disponible en un despliegue estático sin Cloudflare Pages Functions.'
+        error: 'El endpoint /api/device-session no está disponible en un despliegue estático sin Cloudflare Workers.'
       };
     }
 
@@ -899,7 +899,7 @@ export async function registerCommercialAccount(
       return {
         success: false,
         requiresExternalConfig: true,
-        error: 'El endpoint /api/account requiere Cloudflare Pages Functions activo.'
+        error: 'El endpoint /api/account requiere Cloudflare Workers activo.'
       };
     }
 
@@ -956,7 +956,7 @@ export async function fetchCommercialAccountStatus(
       return {
         success: false,
         requiresExternalConfig: true,
-        error: 'El endpoint /api/account requiere Cloudflare Pages Functions activo.'
+        error: 'El endpoint /api/account requiere Cloudflare Workers activo.'
       };
     }
 
@@ -1120,7 +1120,7 @@ export async function requestAccountDeactivation(
       return {
         success: false,
         requiresExternalConfig: true,
-        error: 'El endpoint /api/account requiere Cloudflare Pages Functions activo.'
+        error: 'El endpoint /api/account requiere Cloudflare Workers activo.'
       };
     }
 

@@ -23,6 +23,7 @@ export interface RelayClientSnapshot {
   pairingSession: PairingSessionContract | null;
   subscriptionStatus: SubscriptionRuntimeStatus | null;
   lastError: string | null;
+  lastPairingErrorCode: string | null;
   lastRevocationMessage: string | null;
   revocationStatus: RevocationStatus;
   revocationDetail: string | null;
@@ -157,6 +158,7 @@ export class VelRelayClient implements RelayClientContract {
   private seenIncomingOperationIds = new Set<string>();
 
   private lastError: string | null = null;
+  private lastPairingErrorCode: string | null = null;
   private lastRevocationMessage: string | null = null;
   private revocationStatus: RevocationStatus = 'NONE';
   private revocationDetail: string | null = null;
@@ -208,6 +210,7 @@ export class VelRelayClient implements RelayClientContract {
       pairingSession: this.pairingSession ? { ...this.pairingSession } : null,
       subscriptionStatus: this.subscriptionStatus ? { ...this.subscriptionStatus } : null,
       lastError: this.lastError,
+      lastPairingErrorCode: this.lastPairingErrorCode,
       lastRevocationMessage: this.lastRevocationMessage,
       revocationStatus: this.revocationStatus,
       revocationDetail: this.revocationDetail
@@ -682,6 +685,44 @@ export class VelRelayClient implements RelayClientContract {
     } catch {}
   }
 
+  public clearSubscriptionStatus(): void {
+    this.subscriptionStatus = null;
+    this.emit();
+  }
+
+  public async applyConfirmedAccountDeactivation(revokedThisDevice: boolean): Promise<void> {
+    this.subscriptionStatus = {
+      linked: true,
+      active: false,
+      estado: 'cancelado',
+      venceEl: null,
+      verification: 'verified',
+      reason: 'Cuenta VEL dada de baja.'
+    };
+
+    if (!revokedThisDevice) {
+      this.emit();
+      return;
+    }
+
+    this.manualDisconnect = true;
+    this.clearReconnectTimer();
+    this.stopHeartbeat();
+    this.peerOnline = false;
+    this.pairingSession = null;
+    this.lastPairingErrorCode = null;
+    this.invalidateSharedKeyCache();
+    this.abortPendingWaiters('DEVICE_REVOKED');
+    this.closeActiveSocketSilently();
+
+    const local = await this.storage.getIdentity();
+    if (local) {
+      this.syncSummaryFromLocal(local);
+    }
+    this.lastRevocationMessage = 'Cuenta VEL dada de baja; este dispositivo fue desvinculado.';
+    this.setState('REVOKED');
+  }
+
   public disconnect(): void {
     this.manualDisconnect = true;
     this.clearReconnectTimer();
@@ -792,13 +833,32 @@ export class VelRelayClient implements RelayClientContract {
         return;
 
       case 'PAIRING_OFFER_REGISTERED':
-        if (this.pairingSession && this.pairingSession.code === String(msg.code || '').toUpperCase()) {
+        if (
+          this.pairingSession &&
+          this.pairingSession.stage === 'OFFERING' &&
+          this.pairingSession.code === String(msg.code || '').toUpperCase()
+        ) {
+          const now = Date.now();
+          const serverExpiresAt = Number(msg.expiresAt);
+          const serverTimestamp = Number(msg.timestamp);
+          let resolvedExpiresAt = this.pairingSession.expiresAt;
+          if (Number.isFinite(serverExpiresAt) && serverExpiresAt > 0) {
+            if (Number.isFinite(serverTimestamp) && serverTimestamp > 0) {
+              const remainingFromServer = Math.max(0, serverExpiresAt - serverTimestamp);
+              if (remainingFromServer > 0) {
+                resolvedExpiresAt = Math.min(this.pairingSession.expiresAt, now + remainingFromServer);
+              }
+            } else if (serverExpiresAt > now) {
+              resolvedExpiresAt = serverExpiresAt;
+            }
+          }
           this.pairingSession = {
             ...this.pairingSession,
             linkId: msg.linkId ? String(msg.linkId) : this.pairingSession.linkId,
-            expiresAt: Number(msg.expiresAt || this.pairingSession.expiresAt),
+            expiresAt: resolvedExpiresAt,
             stage: 'OFFERING'
           };
+          this.lastPairingErrorCode = null;
           this.emit();
         }
         return;
@@ -807,19 +867,30 @@ export class VelRelayClient implements RelayClientContract {
         await this.onPairingConfirmed(msg);
         return;
 
-      case 'PAIRING_CANCELLED':
-        if (this.pairingSession) {
-          this.pairingSession = {
-            ...this.pairingSession,
-            stage: 'CANCELLED'
-          };
+      case 'PAIRING_CANCELLED': {
+        const msgCode = msg.code ? String(msg.code).trim().toUpperCase() : null;
+        const msgLinkId = msg.linkId ? String(msg.linkId).trim() : null;
+        if (!this.pairingSession || this.pairingSession.stage === 'CONFIRMED') {
+          return;
         }
+        if (msgCode && msgCode !== this.pairingSession.code) {
+          return;
+        }
+        if (msgLinkId && this.pairingSession.linkId && msgLinkId !== this.pairingSession.linkId) {
+          return;
+        }
+        this.pairingSession = {
+          ...this.pairingSession,
+          stage: 'CANCELLED'
+        };
+        this.lastPairingErrorCode = String(msg.reason || 'PAIRING_CANCELLED');
         this.lastError =
           msg.reason === 'PEER_DISCONNECTED'
             ? 'El otro teléfono se desconectó antes de terminar.'
             : 'Conexión cancelada.';
         this.emit();
         return;
+      }
 
       case 'SUBSCRIPTION_STATUS':
         if (msg.subscriptionStatus && typeof msg.subscriptionStatus === 'object') {
@@ -828,25 +899,66 @@ export class VelRelayClient implements RelayClientContract {
         }
         return;
 
-      case 'PAIRING_ERROR':
-        if (msg.error === 'SUBSCRIPTION_EXPIRED') {
-          this.subscriptionStatus =
-            (msg.subscriptionStatus as SubscriptionRuntimeStatus) || {
-              linked: true,
-              active: false,
-              estado: 'vencido',
-              reason: String(msg.message || 'Suscripción mensual vencida.')
-            };
+      case 'PAIRING_ERROR': {
+        const errorCode = String(msg.error || 'PAIRING_ERROR').trim();
+        const msgCode = msg.code ? String(msg.code).trim().toUpperCase() : null;
+        const msgLinkId = msg.linkId ? String(msg.linkId).trim() : null;
+
+        if (!this.pairingSession || this.pairingSession.stage === 'CONFIRMED') {
+          return;
         }
-        if (this.pairingSession) {
-          this.pairingSession = {
-            ...this.pairingSession,
-            stage: msg.error === 'OFFER_EXPIRED' ? 'EXPIRED' : 'CANCELLED'
+        if (msgCode && msgCode !== this.pairingSession.code) {
+          return;
+        }
+        if (msgLinkId && this.pairingSession.linkId && msgLinkId !== this.pairingSession.linkId) {
+          return;
+        }
+
+        if (msg.subscriptionStatus && typeof msg.subscriptionStatus === 'object') {
+          this.subscriptionStatus = msg.subscriptionStatus as SubscriptionRuntimeStatus;
+        } else if (errorCode === 'SUBSCRIPTION_REQUIRED') {
+          this.subscriptionStatus = {
+            linked: false,
+            active: false,
+            estado: 'sin_vincular',
+            verification: 'verified',
+            reason: String(msg.message || 'Suscripción activa requerida para emparejar.')
+          };
+        } else if (errorCode === 'SUBSCRIPTION_EXPIRED') {
+          this.subscriptionStatus = {
+            linked: true,
+            active: false,
+            estado: 'vencido',
+            verification: 'verified',
+            reason: String(msg.message || 'Suscripción mensual vencida.')
+          };
+        } else if (errorCode === 'SUBSCRIPTION_ACCOUNT_MISMATCH') {
+          this.subscriptionStatus = {
+            linked: true,
+            active: false,
+            estado: 'conflicto_cuenta',
+            verification: 'verified',
+            reason: String(msg.message || 'CORE y MÓVIL pertenecen a cuentas distintas.')
+          };
+        } else if (errorCode === 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE') {
+          this.subscriptionStatus = {
+            linked: true,
+            active: false,
+            estado: 'desconocido',
+            verification: 'unavailable',
+            reason: String(msg.message || 'No se pudo verificar la suscripción con el servidor.')
           };
         }
+
+        this.pairingSession = {
+          ...this.pairingSession,
+          stage: errorCode === 'OFFER_EXPIRED' ? 'EXPIRED' : 'CANCELLED'
+        };
+        this.lastPairingErrorCode = errorCode;
         this.lastError = String(msg.message || 'No se pudo completar la conexión.');
         this.emit();
         return;
+      }
 
       case 'MESSAGE_ROUTED': {
         const opId = String(msg.operationId || '');
@@ -862,12 +974,43 @@ export class VelRelayClient implements RelayClientContract {
       case 'DELIVERY_FAILED': {
         const opId = String(msg.operationId || '');
         const reason = String(msg.reason || 'DELIVERY_FAILED');
-        if (reason === 'SUBSCRIPTION_EXPIRED') {
+        if (msg.subscriptionStatus && typeof msg.subscriptionStatus === 'object') {
+          this.subscriptionStatus = msg.subscriptionStatus as SubscriptionRuntimeStatus;
+          this.emit();
+        } else if (reason === 'SUBSCRIPTION_REQUIRED') {
+          this.subscriptionStatus = {
+            linked: false,
+            active: false,
+            estado: 'sin_vincular',
+            verification: 'verified',
+            reason: String(msg.message || 'Suscripción activa requerida en CORE y MÓVIL.')
+          };
+          this.emit();
+        } else if (reason === 'SUBSCRIPTION_EXPIRED') {
           this.subscriptionStatus = {
             linked: true,
             active: false,
             estado: 'vencido',
+            verification: 'verified',
             reason: String(msg.message || 'Tu suscripción mensual venció. Renueva en Blogger para reactivar el envío.')
+          };
+          this.emit();
+        } else if (reason === 'SUBSCRIPTION_ACCOUNT_MISMATCH') {
+          this.subscriptionStatus = {
+            linked: true,
+            active: false,
+            estado: 'conflicto_cuenta',
+            verification: 'verified',
+            reason: String(msg.message || 'CORE y MÓVIL pertenecen a cuentas distintas.')
+          };
+          this.emit();
+        } else if (reason === 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE') {
+          this.subscriptionStatus = {
+            linked: true,
+            active: false,
+            estado: 'desconocido',
+            verification: 'unavailable',
+            reason: String(msg.message || 'No se pudo verificar la suscripción con el servidor.')
           };
           this.emit();
         }
@@ -948,6 +1091,7 @@ export class VelRelayClient implements RelayClientContract {
   private async onAuthSuccess(msg: Record<string, any>) {
     this.reconnectAttempts = 0;
     this.lastError = null;
+    this.lastPairingErrorCode = null;
     this.peerOnline = Boolean(msg.peerOnline);
     if (msg.subscriptionStatus && typeof msg.subscriptionStatus === 'object') {
       this.subscriptionStatus = msg.subscriptionStatus as SubscriptionRuntimeStatus;
@@ -1115,16 +1259,67 @@ export class VelRelayClient implements RelayClientContract {
     }
   }
 
-  public startCorePairingOffer(ttlMs = 5 * 60_000): PairingSessionContract | null {
+  public startCorePairingOffer(
+    ttlMsOrOptions: number | { ttlMs?: number; force?: boolean } = 5 * 60_000,
+    maybeOptions?: { force?: boolean }
+  ): PairingSessionContract | null {
+    const ttlMs =
+      typeof ttlMsOrOptions === 'number'
+        ? ttlMsOrOptions
+        : (ttlMsOrOptions?.ttlMs ?? 5 * 60_000);
+    const force =
+      typeof ttlMsOrOptions === 'object'
+        ? Boolean(ttlMsOrOptions?.force)
+        : Boolean(maybeOptions?.force);
+
     if (!this.currentIdentity || this.currentIdentity.role !== 'CORE') {
+      this.lastPairingErrorCode = 'UNAUTHORIZED_ACTION';
       this.lastError = 'Solo VEL CORE puede generar un código de conexión.';
       this.emit();
       return null;
     }
     if (!this.ws || this.ws.readyState !== 1 || (this.state !== 'AUTHENTICATED' && this.state !== 'LINKED')) {
+      this.lastPairingErrorCode = 'UNAUTHENTICATED';
       this.lastError = 'Esperando conexión con el servidor para generar el código.';
       this.emit();
       return null;
+    }
+
+    if (!this.subscriptionStatus || !this.subscriptionStatus.active) {
+      const subErrorCode =
+        !this.subscriptionStatus ||
+        this.subscriptionStatus.verification === 'unavailable' ||
+        this.subscriptionStatus.estado === 'desconocido'
+          ? 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE'
+          : this.subscriptionStatus.estado === 'conflicto_cuenta'
+          ? 'SUBSCRIPTION_ACCOUNT_MISMATCH'
+          : !this.subscriptionStatus.linked ||
+            this.subscriptionStatus.estado === 'sin_vincular' ||
+            this.subscriptionStatus.estado === 'pendiente_pago' ||
+            this.subscriptionStatus.estado === 'no_registrado'
+          ? 'SUBSCRIPTION_REQUIRED'
+          : 'SUBSCRIPTION_EXPIRED';
+      const subReason =
+        this.subscriptionStatus?.reason ||
+        (!this.subscriptionStatus
+          ? 'Se requiere verificar una suscripción activa en el servidor para generar el código.'
+          : subErrorCode === 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE'
+          ? 'No se pudo verificar la suscripción con el servidor en este momento.'
+          : 'Se requiere una suscripción activa para generar un código de emparejamiento.');
+      this.lastPairingErrorCode = subErrorCode;
+      this.lastError = subReason;
+      this.emit();
+      return null;
+    }
+
+    if (
+      !force &&
+      this.pairingSession &&
+      this.pairingSession.initiatorRole === 'CORE' &&
+      this.pairingSession.stage === 'OFFERING' &&
+      this.pairingSession.expiresAt > Date.now()
+    ) {
+      return { ...this.pairingSession };
     }
 
     const code = generateNumericPairingCode();
@@ -1140,6 +1335,7 @@ export class VelRelayClient implements RelayClientContract {
 
     this.pairingSession = session;
     this.lastError = null;
+    this.lastPairingErrorCode = null;
 
     this.sendRaw({
       type: 'PAIRING_OFFER',
@@ -1155,16 +1351,19 @@ export class VelRelayClient implements RelayClientContract {
   public claimPairingCode(rawCode: string): boolean {
     const code = rawCode.replace(/\s+/g, '').trim().toUpperCase();
     if (!this.currentIdentity || this.currentIdentity.role !== 'TERMINAL') {
+      this.lastPairingErrorCode = 'UNAUTHORIZED_ACTION';
       this.lastError = 'Solo VEL MÓVIL puede ingresar el código de VEL CORE.';
       this.emit();
       return false;
     }
     if (!/^\d{6}$/.test(code) && code.length < 4) {
+      this.lastPairingErrorCode = 'INVALID_CODE';
       this.lastError = 'Ingresa el código numérico de 6 dígitos que aparece en tu VEL CORE.';
       this.emit();
       return false;
     }
     if (!this.ws || this.ws.readyState !== 1 || (this.state !== 'AUTHENTICATED' && this.state !== 'LINKED')) {
+      this.lastPairingErrorCode = 'UNAUTHENTICATED';
       this.lastError = 'Aún conectando con el servidor. Intenta en unos segundos.';
       this.emit();
       return false;
@@ -1180,6 +1379,7 @@ export class VelRelayClient implements RelayClientContract {
       expiresAt: Date.now() + 5 * 60_000
     };
     this.lastError = null;
+    this.lastPairingErrorCode = null;
 
     this.sendRaw({
       type: 'PAIRING_CLAIM',
@@ -1200,12 +1400,14 @@ export class VelRelayClient implements RelayClientContract {
       });
     }
     this.pairingSession = null;
+    this.lastPairingErrorCode = null;
     this.emit();
   }
 
   public resetPairingSession(): void {
     this.pairingSession = null;
     this.lastError = null;
+    this.lastPairingErrorCode = null;
     this.emit();
   }
 
@@ -1221,8 +1423,39 @@ export class VelRelayClient implements RelayClientContract {
       | undefined;
     if (!link) return;
 
+    const msgCode = msg.code ? String(msg.code).trim().toUpperCase() : null;
+    const sessionAtEntry = this.pairingSession;
+
+    if (sessionAtEntry) {
+      if (sessionAtEntry.stage === 'CONFIRMED') {
+        return;
+      }
+      if (msgCode && sessionAtEntry.code && msgCode !== sessionAtEntry.code) {
+        return;
+      }
+      if (sessionAtEntry.linkId && link.linkId !== sessionAtEntry.linkId) {
+        return;
+      }
+    }
+
     const local = await this.storage.getIdentity();
     if (!local) return;
+
+    if (this.pairingSession !== sessionAtEntry) {
+      const latestSession = this.pairingSession;
+      if (!latestSession) {
+        return;
+      }
+      if (latestSession.stage === 'CONFIRMED') {
+        return;
+      }
+      if (msgCode && latestSession.code && msgCode !== latestSession.code) {
+        return;
+      }
+      if (latestSession.linkId && link.linkId !== latestSession.linkId) {
+        return;
+      }
+    }
 
     const peerId = local.role === 'CORE' ? link.terminalDeviceId : link.coreDeviceId;
     const rawPeerPub =
@@ -1254,8 +1487,13 @@ export class VelRelayClient implements RelayClientContract {
       };
     }
 
+    if (msg.subscriptionStatus && typeof msg.subscriptionStatus === 'object') {
+      this.subscriptionStatus = msg.subscriptionStatus as SubscriptionRuntimeStatus;
+    }
+
     this.peerOnline = true;
     this.lastError = null;
+    this.lastPairingErrorCode = null;
     this.revocationStatus = 'NONE';
     this.revocationDetail = null;
     this.setState('LINKED');
