@@ -2,8 +2,10 @@ import {
   bindDeviceSubscriptionAtomic,
   createFirestoreRestDeviceStore,
   deactivateDeviceForRoleChangeAtomic,
+  DeviceSessionOutcome,
   DeviceTransactionStore,
-  getAndRefreshDeviceSessionAtomic
+  getAndRefreshDeviceSessionAtomic,
+  SubscriptionPassRedemptionInput
 } from '../../cloudflare/shared/deviceAuthService';
 import {
   createFirestoreRestClient,
@@ -15,7 +17,8 @@ import {
 } from '../../cloudflare/shared/firebaseRest';
 import { getQueryParams, jsonResponse, parseJsonBody } from '../../cloudflare/shared/http';
 import {
-  evaluateSubscriberAccess,
+  resolveLiveSubscriptionStatus,
+  verifyPairSubscriptionAccess,
   verifySubscriptionPass
 } from '../../cloudflare/shared/subscriptionAccess';
 import type { CloudflareEnv, CloudflarePagesContext } from '../../cloudflare/shared/types';
@@ -32,35 +35,62 @@ export interface DeviceSessionDeps {
   nowProvider?: () => Date;
 }
 
-async function resolveSubscriptionStatusForSession(
+function isStrictNonAnonymousCommercialClaims(claims: Record<string, any> | undefined): boolean {
+  const provider =
+    typeof claims?.firebase?.sign_in_provider === 'string'
+      ? claims.firebase.sign_in_provider.trim()
+      : '';
+  if (!provider || provider === 'anonymous') {
+    return false;
+  }
+  return isNonAnonymousFirebaseToken(claims);
+}
+
+async function resolveSessionSubscriptionStatus(
   store: DeviceTransactionStore,
-  subscriptionUid: string | null | undefined,
+  outcome: DeviceSessionOutcome,
   now: Date
 ): Promise<SubscriptionRuntimeStatus> {
-  if (!subscriptionUid || !store.getSubscriber) {
-    return { linked: false, active: true };
+  if (!outcome.device) {
+    return resolveLiveSubscriptionStatus(store, null, now);
   }
-  try {
-    const sub = await store.getSubscriber(subscriptionUid);
-    const evalRes = evaluateSubscriberAccess(sub, now);
-    if (!evalRes.active && evalRes.shouldPersistEstado && store.updateSubscriberStatus) {
+
+  if (outcome.activeLink && outcome.activeLink.status === 'active') {
+    const peerId = outcome.device.pairedPeerDeviceId;
+    let peerSubscriptionUid = outcome.activeLink.subscriptionUid ?? null;
+    if (peerId) {
       try {
-        await store.updateSubscriberStatus(subscriptionUid, {
-          estado: evalRes.shouldPersistEstado,
-          ultimaActualizacion: now.toISOString()
-        });
-      } catch {}
+        const peer = await store.runTransaction(async (ctx) => ctx.getDevice(peerId));
+        if (peer) {
+          peerSubscriptionUid = peer.subscriptionUid ?? null;
+        }
+      } catch {
+        return {
+          linked: true,
+          active: false,
+          estado: 'desconocido',
+          venceEl: null,
+          verification: 'unavailable',
+          reason:
+            'No se pudo comprobar la cuenta del dispositivo emparejado en Firestore. Reintenta manualmente.'
+        };
+      }
     }
-    return {
-      linked: true,
-      active: evalRes.active,
-      estado: evalRes.estado,
-      venceEl: evalRes.venceEl,
-      reason: evalRes.reason
-    };
-  } catch {
-    return { linked: true, active: true };
+
+    const pairResult = await verifyPairSubscriptionAccess(
+      store,
+      {
+        coreSubscriptionUid: outcome.device.subscriptionUid,
+        terminalSubscriptionUid: peerSubscriptionUid,
+        linkSubscriptionUid: outcome.activeLink.subscriptionUid,
+        authorizationSubscriptionUid: outcome.activeAuthorization?.subscriptionUid
+      },
+      now
+    );
+    return pairResult.subscriptionStatus;
   }
+
+  return resolveLiveSubscriptionStatus(store, outcome.device.subscriptionUid || null, now);
 }
 
 export async function handleDeviceSession(
@@ -117,11 +147,22 @@ export async function handleDeviceSession(
   try {
     if (request.method === 'GET') {
       const query = getQueryParams(request);
+      if (query.subscriptionUid !== undefined && query.subscriptionUid !== '') {
+        return jsonResponse(
+          403,
+          {
+            success: false,
+            code: 'CLIENT_SUBSCRIPTION_UID_FORBIDDEN',
+            error: 'No se acepta subscriptionUid desde el cliente.'
+          },
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
       const deviceId = String(query.deviceId || '').trim();
       const outcome = await getAndRefreshDeviceSessionAtomic(store, tokenCheck.uid, deviceId, now);
-      const subUid = outcome.device?.subscriptionUid || outcome.activeLink?.subscriptionUid || null;
       const subscriptionStatus = outcome.ok
-        ? await resolveSubscriptionStatusForSession(store, subUid, now)
+        ? await resolveSessionSubscriptionStatus(store, outcome, now)
         : undefined;
 
       return jsonResponse(
@@ -152,6 +193,19 @@ export async function handleDeviceSession(
     }
 
     const body = parsed.data;
+    if (body.subscriptionUid !== undefined && body.subscriptionUid !== null) {
+      return jsonResponse(
+        403,
+        {
+          success: false,
+          code: 'CLIENT_SUBSCRIPTION_UID_FORBIDDEN',
+          error:
+            'No se acepta subscriptionUid enviado desde el navegador. La cuenta debe verificarse en servidor.'
+        },
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
     const action = String(body.action || 'status').trim();
     const deviceId = String(body.deviceId || '').trim();
 
@@ -168,6 +222,7 @@ export async function handleDeviceSession(
 
     if (action === 'bind_subscription') {
       let targetSubscriptionUid: string | null = null;
+      let passRedemption: SubscriptionPassRedemptionInput | undefined;
       const rawCommercialToken = String(body.commercialIdToken || '').trim();
       const rawSubscriptionPass = String(body.subscriptionPass || '').trim();
 
@@ -186,7 +241,7 @@ export async function handleDeviceSession(
             { 'Cache-Control': 'no-store' }
           );
         }
-        if (!isNonAnonymousFirebaseToken(commercialCheck.claims)) {
+        if (!isStrictNonAnonymousCommercialClaims(commercialCheck.claims)) {
           return jsonResponse(
             403,
             {
@@ -203,20 +258,25 @@ export async function handleDeviceSession(
           rawSubscriptionPass,
           now,
           undefined,
-          env
+          env,
+          deviceId
         );
-        if (!passRes.valid || !passRes.uid) {
+        if (!passRes.valid || !passRes.uid || !passRes.jti || !passRes.expiresAt) {
           return jsonResponse(
             403,
             {
               success: false,
-              code: 'INVALID_SUBSCRIPTION_PASS',
+              code: passRes.code || 'INVALID_SUBSCRIPTION_PASS',
               error: passRes.reason || 'Pase de suscripción inválido o expirado.'
             },
             { 'Cache-Control': 'no-store' }
           );
         }
         targetSubscriptionUid = passRes.uid;
+        passRedemption = {
+          jti: passRes.jti,
+          expiresAt: passRes.expiresAt
+        };
       }
 
       const outcome = await bindDeviceSubscriptionAtomic(
@@ -224,10 +284,11 @@ export async function handleDeviceSession(
         tokenCheck.uid,
         deviceId,
         targetSubscriptionUid,
-        now
+        now,
+        passRedemption
       );
       const subscriptionStatus = outcome.ok
-        ? await resolveSubscriptionStatusForSession(store, targetSubscriptionUid, now)
+        ? await resolveSessionSubscriptionStatus(store, outcome, now)
         : undefined;
 
       return jsonResponse(
@@ -246,9 +307,8 @@ export async function handleDeviceSession(
     }
 
     const outcome = await getAndRefreshDeviceSessionAtomic(store, tokenCheck.uid, deviceId, now);
-    const subUid = outcome.device?.subscriptionUid || outcome.activeLink?.subscriptionUid || null;
     const subscriptionStatus = outcome.ok
-      ? await resolveSubscriptionStatusForSession(store, subUid, now)
+      ? await resolveSessionSubscriptionStatus(store, outcome, now)
       : undefined;
 
     return jsonResponse(

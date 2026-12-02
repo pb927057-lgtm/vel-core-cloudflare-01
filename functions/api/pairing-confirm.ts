@@ -73,6 +73,18 @@ export async function handlePairingConfirm(
   }
 
   const body = parsed.data;
+  if (body.subscriptionUid !== undefined && body.subscriptionUid !== null) {
+    return jsonResponse(
+      403,
+      {
+        success: false,
+        code: 'CLIENT_SUBSCRIPTION_UID_FORBIDDEN',
+        error:
+          'No se acepta subscriptionUid desde el navegador. La suscripción se verifica exclusivamente en el servidor.'
+      },
+      { 'Cache-Control': 'no-store' }
+    );
+  }
 
   try {
     const store = deps.getDeviceStore
@@ -104,7 +116,8 @@ export async function handlePairingConfirm(
         {
           success: false,
           code: outcome.code,
-          error: outcome.reason
+          error: outcome.reason,
+          ...(outcome.subscriptionStatus ? { subscriptionStatus: outcome.subscriptionStatus } : {})
         },
         { 'Cache-Control': 'no-store' }
       );
@@ -117,7 +130,8 @@ export async function handlePairingConfirm(
         coreDevice: outcome.coreDevice,
         terminalDevice: outcome.terminalDevice,
         link: outcome.link,
-        authorization: outcome.authorization
+        authorization: outcome.authorization,
+        subscriptionStatus: outcome.subscriptionStatus
       },
       { 'Cache-Control': 'no-store' }
     );

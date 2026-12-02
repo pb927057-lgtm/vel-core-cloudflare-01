@@ -32,7 +32,7 @@ export async function handleRelayConfig(context: CloudflarePagesContext): Promis
         wssUrl: null,
         source: 'none',
         message:
-          'Relay WebSocket pendiente de despliegue y configuración (definir VEL_RELAY_WSS_URL en Cloudflare Pages como variable de entorno de ejecución).'
+          'Relay WebSocket pendiente de despliegue y configuración (definir VEL_RELAY_WSS_URL en Cloudflare Workers como variable de entorno de ejecución).'
       },
       { 'Cache-Control': 'no-store' }
     );
