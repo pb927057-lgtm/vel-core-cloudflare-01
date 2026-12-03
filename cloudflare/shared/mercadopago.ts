@@ -329,9 +329,9 @@ export async function verifyMpWebhookSignature(
   env: CloudflareEnv = {},
   options: VerifyWebhookSignatureOptions = {}
 ): Promise<{ isValid: boolean; pendingConfig?: boolean; reason?: string }> {
-  const webhookSecret = env.MP_WEBHOOK_SECRET;
+  const webhookSecret = String(env.MP_WEBHOOK_SECRET || '').trim();
 
-  if (!webhookSecret || !webhookSecret.trim()) {
+  if (!webhookSecret) {
     return {
       isValid: false,
       pendingConfig: true,
