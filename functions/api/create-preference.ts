@@ -32,10 +32,14 @@ import type {
   SuscriptorAdminRecord
 } from '../../cloudflare/shared/types';
 
+export const OFFICIAL_CONTRACT_URL = 'https://proyecto-vel.blogspot.com/p/contrato-de-uso.html';
+export const OFFICIAL_CONTRACT_VERSION = '1.0-draft';
+
 export interface CreatePreferenceDeps {
   verifyToken?: (authHeader?: string, env?: CloudflareEnv) => Promise<TokenVerificationResult>;
   getPricing?: (env?: CloudflareEnv) => Promise<PricingConfig>;
   getSubscriber?: (uid: string, env?: CloudflareEnv) => Promise<SuscriptorAdminRecord | null>;
+  hasAcceptedContract?: (uid: string, env?: CloudflareEnv) => Promise<boolean>;
   createPreference?: (
     params: CreatePreferenceParams,
     env?: CloudflareEnv
@@ -55,6 +59,33 @@ async function defaultGetSubscriber(
 ): Promise<SuscriptorAdminRecord | null> {
   const client = createFirestoreRestClient(env);
   return client.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
+}
+
+export async function defaultHasAcceptedContract(
+  uid: string,
+  env: CloudflareEnv = {}
+): Promise<boolean> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) return false;
+
+  const client = createFirestoreRestClient(env);
+  const doc = await client.getDocument<Record<string, any>>(
+    `suscriptores/${cleanUid}/historial_contratos/${OFFICIAL_CONTRACT_VERSION}`
+  );
+  if (!doc) return false;
+
+  const hasServerTimestamp =
+    typeof doc.fechaAceptacion === 'string'
+      ? doc.fechaAceptacion.trim().length > 0
+      : Boolean(doc.fechaAceptacion);
+
+  return (
+    doc.uid === cleanUid &&
+    doc.versionContrato === OFFICIAL_CONTRACT_VERSION &&
+    doc.urlContrato === OFFICIAL_CONTRACT_URL &&
+    doc.aceptado === true &&
+    hasServerTimestamp
+  );
 }
 
 export async function defaultRecordPreferenceIntent(
@@ -226,6 +257,37 @@ export async function handleCreatePreference(
           success: false,
           code: 'ACCOUNT_DEACTIVATED',
           error: 'Esta cuenta fue dada de baja previamente y no puede iniciar un nuevo cobro.'
+        },
+        corsHeaders
+      );
+    }
+
+    if (!deps.hasAcceptedContract && !hasFirebaseAdminCredentials(env)) {
+      const pending = getFirebaseAdminPendingConfigResponse(env);
+      return jsonResponse(
+        503,
+        {
+          success: false,
+          pendingConfig: true,
+          configReason: pending.configReason,
+          missingVariables: pending.missingVariables,
+          error: pending.error
+        },
+        corsHeaders
+      );
+    }
+
+    const hasAcceptedContractFn =
+      deps.hasAcceptedContract || ((u: string) => defaultHasAcceptedContract(u, env));
+    const contractAccepted = await hasAcceptedContractFn(authenticUid, env);
+    if (!contractAccepted) {
+      return jsonResponse(
+        403,
+        {
+          success: false,
+          code: 'CONTRACT_NOT_ACCEPTED',
+          error:
+            'Debes leer y aceptar los Términos y Condiciones de VEL en Firestore antes de iniciar el pago.'
         },
         corsHeaders
       );
