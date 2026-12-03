@@ -221,7 +221,7 @@ export async function getPayment(
   paymentId: string,
   env: CloudflareEnv = {},
   fetchFn: typeof fetch = fetch
-): Promise<{ success: boolean; pendingConfig?: boolean; data?: any; error?: string }> {
+): Promise<{ success: boolean; pendingConfig?: boolean; httpStatus?: number; data?: any; error?: string }> {
   const accessToken = getMpAccessToken(env);
   if (!accessToken) {
     return {
@@ -239,17 +239,73 @@ export async function getPayment(
       }
     });
 
-    const resJson = (await response.json()) as Record<string, any>;
+    const rawText = await response.text();
+    let resJson: Record<string, any> | null = null;
+    if (rawText) {
+      try {
+        resJson = JSON.parse(rawText) as Record<string, any>;
+      } catch {
+        resJson = null;
+      }
+    }
+
     if (!response.ok) {
+      const mpError = typeof resJson?.error === 'string' ? resJson.error : null;
+      const mpMessage =
+        typeof resJson?.message === 'string' && resJson.message.trim()
+          ? resJson.message.trim()
+          : null;
+
+      console.error({
+        paymentId,
+        httpStatus: response.status,
+        mpError,
+        mpMessage
+      });
+
+      const detail = mpMessage || mpError || `HTTP ${response.status}`;
       return {
         success: false,
-        error: `Error al consultar pago ${paymentId}: ${resJson.message || response.status}`
+        httpStatus: response.status,
+        error: `Error al consultar pago ${paymentId} (HTTP ${response.status}): ${detail}`
+      };
+    }
+
+    if (!resJson) {
+      console.error({
+        paymentId,
+        httpStatus: response.status,
+        mpError: 'invalid_json',
+        mpMessage: 'Respuesta 2xx sin JSON válido de Mercado Pago.'
+      });
+      return {
+        success: false,
+        httpStatus: response.status,
+        error: `Error al consultar pago ${paymentId} (HTTP ${response.status}): Respuesta sin JSON válido de Mercado Pago.`
       };
     }
 
     return { success: true, data: resJson };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Error de red.' };
+    const rawErrMessage =
+      typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : 'Error de red.';
+    const safeErrorMessage = rawErrMessage
+      .split(accessToken)
+      .join('[REDACTED]')
+      .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+      .replace(/APP_USR-[A-Za-z0-9-]+/gi, '[REDACTED]')
+      .replace(/TEST-[A-Za-z0-9-]+/gi, '[REDACTED]');
+
+    console.error({
+      paymentId,
+      errorName: typeof err?.name === 'string' ? err.name : 'Error',
+      errorMessage: safeErrorMessage
+    });
+
+    return {
+      success: false,
+      error: `Error al consultar pago ${paymentId}: ${safeErrorMessage}`
+    };
   }
 }
 
