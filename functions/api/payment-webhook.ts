@@ -33,7 +33,7 @@ export interface PaymentWebhookDeps {
   fetchPayment?: (
     paymentId: string,
     env?: CloudflareEnv
-  ) => Promise<{ success: boolean; pendingConfig?: boolean; data?: any; error?: string }>;
+  ) => Promise<{ success: boolean; pendingConfig?: boolean; httpStatus?: number; data?: any; error?: string }>;
   getPricing?: (env?: CloudflareEnv) => Promise<PricingConfig>;
   hasDbCredentials?: (env?: CloudflareEnv) => boolean;
   getPaymentStore?: (env: CloudflareEnv) => PaymentTransactionStore;
@@ -125,6 +125,20 @@ export async function handlePaymentWebhook(
         pendingConfig: true,
         missingVariables: ['MP_ACCESS_TOKEN'],
         error: mpPayment.error || 'MP_ACCESS_TOKEN pendiente de configuración en Cloudflare.'
+      });
+    }
+
+    if (body?.live_mode === false && mpPayment.httpStatus === 404) {
+      return jsonResponse(200, {
+        received: true,
+        processed: false,
+        ignored: true,
+        simulated: true,
+        grantedDays: 0,
+        paymentId: dataId,
+        httpStatus: 404,
+        reason:
+          'Notificación simulada de Mercado Pago (live_mode=false) cuyo pago no existe en la API (HTTP 404). Ignorada sin acreditar días ni modificar Firestore.'
       });
     }
 
