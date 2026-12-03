@@ -30,11 +30,29 @@ import { evaluateSubscriberAccess } from '../../cloudflare/shared/subscriptionAc
 import type { CloudflareEnv, CloudflarePagesContext } from '../../cloudflare/shared/types';
 
 export const ACCOUNT_DELETION_CONFIRM_KEYWORD = 'ELIMINAR CUENTA';
+export const OFFICIAL_CONTRACT_URL = 'https://proyecto-vel.blogspot.com/p/contrato-de-uso.html';
+export const OFFICIAL_CONTRACT_VERSION = '1.0-draft';
+
+export interface ContractAcceptanceRecord {
+  uid: string;
+  versionContrato: string;
+  urlContrato: string;
+  aceptado: boolean;
+  fechaAceptacion: string;
+}
 
 export interface AccountEndpointDeps {
   verifyToken?: (authHeader?: string, env?: CloudflareEnv) => Promise<TokenVerificationResult>;
   hasDbCredentials?: (env?: CloudflareEnv) => boolean;
   getDeviceStore?: (env: CloudflareEnv) => DeviceTransactionStore;
+  recordContractAcceptance?: (
+    uid: string,
+    now: Date,
+    env?: CloudflareEnv
+  ) => Promise<{
+    alreadyExisted: boolean;
+    acceptance: ContractAcceptanceRecord;
+  }>;
   cancelMpPreapproval?: (
     preapprovalId: string,
     env?: CloudflareEnv
@@ -44,6 +62,98 @@ export interface AccountEndpointDeps {
     env?: CloudflareEnv
   ) => Promise<{ deleted: boolean; pendingConfig?: boolean; error?: string }>;
   nowProvider?: () => Date;
+}
+
+export async function defaultRecordContractAcceptance(
+  uid: string,
+  now: Date = new Date(),
+  env: CloudflareEnv = {}
+): Promise<{
+  alreadyExisted: boolean;
+  acceptance: ContractAcceptanceRecord;
+}> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) {
+    throw new Error('UID de usuario requerido para registrar el contrato.');
+  }
+
+  const client = createFirestoreRestClient(env);
+  const docPath = `suscriptores/${cleanUid}/historial_contratos/${OFFICIAL_CONTRACT_VERSION}`;
+
+  const txResult = await client.runTransaction(async (tx) => {
+    const existing = await tx.getDocument<Record<string, any>>(docPath);
+    if (
+      existing &&
+      existing.uid === cleanUid &&
+      existing.versionContrato === OFFICIAL_CONTRACT_VERSION &&
+      existing.urlContrato === OFFICIAL_CONTRACT_URL &&
+      existing.aceptado === true &&
+      typeof existing.fechaAceptacion === 'string' &&
+      existing.fechaAceptacion.trim().length > 0
+    ) {
+      return {
+        alreadyExisted: true,
+        acceptance: {
+          uid: cleanUid,
+          versionContrato: OFFICIAL_CONTRACT_VERSION,
+          urlContrato: OFFICIAL_CONTRACT_URL,
+          aceptado: true,
+          fechaAceptacion: existing.fechaAceptacion
+        }
+      };
+    }
+
+    const recordForWrite = {
+      uid: cleanUid,
+      versionContrato: OFFICIAL_CONTRACT_VERSION,
+      urlContrato: OFFICIAL_CONTRACT_URL,
+      aceptado: true,
+      fechaAceptacion: now
+    };
+
+    if (!existing) {
+      tx.createDocument(docPath, recordForWrite);
+    } else {
+      tx.setDocument(docPath, recordForWrite, false);
+    }
+
+    return {
+      alreadyExisted: false,
+      acceptance: {
+        uid: cleanUid,
+        versionContrato: OFFICIAL_CONTRACT_VERSION,
+        urlContrato: OFFICIAL_CONTRACT_URL,
+        aceptado: true,
+        fechaAceptacion: now.toISOString()
+      }
+    };
+  });
+
+  const verified = await client.getDocument<Record<string, any>>(docPath);
+  if (
+    !verified ||
+    verified.uid !== cleanUid ||
+    verified.versionContrato !== OFFICIAL_CONTRACT_VERSION ||
+    verified.urlContrato !== OFFICIAL_CONTRACT_URL ||
+    verified.aceptado !== true ||
+    !verified.fechaAceptacion
+  ) {
+    throw new Error('No se pudo confirmar la persistencia de la aceptación contractual en Firestore.');
+  }
+
+  return {
+    alreadyExisted: txResult.alreadyExisted,
+    acceptance: {
+      uid: cleanUid,
+      versionContrato: OFFICIAL_CONTRACT_VERSION,
+      urlContrato: OFFICIAL_CONTRACT_URL,
+      aceptado: true,
+      fechaAceptacion:
+        typeof verified.fechaAceptacion === 'string'
+          ? verified.fechaAceptacion
+          : now.toISOString()
+    }
+  };
 }
 
 export async function handleAccountRequest(
@@ -294,6 +404,54 @@ export async function handleAccountRequest(
             reason: evaluation.reason
           },
           devices: linkedDevices.map(toAccountDeviceSummary)
+        },
+        {
+          ...corsHeaders,
+          'Cache-Control': 'no-store'
+        }
+      );
+    }
+
+    if (action === 'accept_contract') {
+      if (body.accepted !== true && body.aceptado !== true) {
+        return jsonResponse(
+          400,
+          {
+            success: false,
+            code: 'CONTRACT_ACCEPTANCE_REQUIRED',
+            error: 'Debes aceptar expresamente los Términos y Condiciones de VEL para registrar la aceptación.'
+          },
+          corsHeaders
+        );
+      }
+
+      const existingSub = store.getSubscriber
+        ? await store.getSubscriber(tokenCheck.uid)
+        : null;
+      if (existingSub?.estado === 'cancelado' && existingSub?.bajaSolicitadaEl) {
+        return jsonResponse(
+          403,
+          {
+            success: false,
+            code: 'ACCOUNT_DEACTIVATED',
+            error: 'Esta cuenta fue dada de baja previamente y no puede registrar nuevas aceptaciones.'
+          },
+          corsHeaders
+        );
+      }
+
+      const recordContractFn =
+        deps.recordContractAcceptance ||
+        ((uid: string, ts: Date) => defaultRecordContractAcceptance(uid, ts, env));
+      const contractResult = await recordContractFn(tokenCheck.uid, now, env);
+
+      return jsonResponse(
+        contractResult.alreadyExisted ? 200 : 201,
+        {
+          success: true,
+          accepted: true,
+          alreadyExisted: contractResult.alreadyExisted,
+          acceptance: contractResult.acceptance
         },
         {
           ...corsHeaders,
