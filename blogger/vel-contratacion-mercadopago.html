@@ -3,10 +3,10 @@
   Arquitectura oficial:
   1. El usuario inicia sesión en Blogger con la MISMA identidad de Firebase Authentication usada por VEL PWA (sin cuentas duplicadas).
   2. El portal sincroniza el alta en Cloudflare (/api/account), consulta la tarifa vigente (/api/get-pricing) y lista sus dispositivos técnicos vinculados.
-  3. Lee el Contrato de Uso VEL (versión 1.2), marca la casilla de aceptación expresa y pulsa "ACEPTO Y CONTINUAR".
-  4. Se registra la aceptación en Firebase Firestore (usuario, versión 1.2 y fecha/hora del servidor). Si falla el registro, NO se redirige a Mercado Pago.
-  5. Solo tras confirmar el registro en Firebase, solicita /api/create-preference en Cloudflare Pages y redirige a Mercado Pago Checkout Pro.
-  6. Este portal consulta /api/download-package?format=json y habilita el botón "Entrar a VEL" (PWA en Cloudflare Pages).
+  3. Lee los Términos y Condiciones / Contrato de Uso publicados en Blogger (/p/contrato-de-uso.html), marca la casilla de aceptación expresa y pulsa "ACEPTO Y CONTINUAR".
+  4. El servidor de Cloudflare (/api/account, action: accept_contract) registra la aceptación persistente en Firebase Firestore (suscriptores/{uid}/historial_contratos/1.0-draft) con fecha y hora del servidor. Si falla el registro, NO se redirige a Mercado Pago.
+  5. Solo tras confirmar el registro en servidor, solicita /api/create-preference en Cloudflare Workers (que vuelve a comprobar la aceptación en servidor) y redirige a Mercado Pago Checkout Pro.
+  6. Este portal consulta /api/download-package?format=json y habilita el botón "Entrar a VEL" (PWA en Cloudflare Workers).
   7. Permite solicitar la baja de la cuenta (DELETE /api/account) propagando cancelación comercial y revocación de dispositivos, sin borrar copias locales en VEL CORE.
 -->
 <div id="vel-portal-oficial-blogger"
@@ -109,16 +109,16 @@
     </div>
   </div>
 
-  <!-- Bloque 1: Aceptación expresa del Contrato v1.2 y Contratación / Renovación (Mercado Pago Checkout Pro 30 días) -->
+  <!-- Bloque 1: Aceptación expresa de Términos y Condiciones y Contratación / Renovación (Mercado Pago Checkout Pro 30 días) -->
   <div id="vel-pago-manual-box"
-       data-vel-base="https://proyecto-vel.pages.dev/"
+       data-vel-base="https://vel-core-cloudflare-01.pb927057.workers.dev/"
        style="margin-bottom:16px;padding:20px;border:1px solid #d1d5db;border-radius:12px;background:#ffffff;color:#111827;">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
       <span style="font-size:11px;font-weight:700;letter-spacing:0.05em;color:#0284c7;text-transform:uppercase;">
         Paso 1 · Suscripción VEL (30 días)
       </span>
       <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:6px;background:#eff6ff;color:#1d4ed8;">
-        Contrato v1.2
+        Términos y Condiciones
       </span>
     </div>
 
@@ -126,31 +126,32 @@
       Contratar o renovar VEL
     </h3>
     <p id="vel-precio-linea" style="margin:0 0 14px 0;font-size:14px;line-height:1.5;color:#4b5563;">
-      Abona tu mes con Mercado Pago (tarjeta, saldo, Rapipago o Pago Fácil). Antes de ir al pago, debes leer y aceptar expresamente el Contrato de Uso VEL versión 1.2.
+      Abona tu mes con Mercado Pago (tarjeta, saldo, Rapipago o Pago Fácil). Antes de ir al pago, debes leer y aceptar expresamente los Términos y Condiciones de VEL.
     </p>
 
     <div id="vel-contrato-box"
          style="margin-bottom:14px;padding:12px 14px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;">
       <div style="font-size:12px;font-weight:700;color:#0f172a;margin-bottom:6px;">
-        Contrato de Uso VEL — Versión 1.2
+        Términos y Condiciones y Contrato de Uso de VEL
       </div>
       <div style="margin-bottom:10px;">
         <a id="vel-link-contrato-completo"
-           href="https://proyecto-vel.blogspot.com/2026/11/terminos-y-condiciones-y-contrato-de-uso.html"
+           href="https://proyecto-vel.blogspot.com/p/contrato-de-uso.html"
            target="_blank"
            rel="noopener noreferrer"
            style="font-size:13px;font-weight:600;color:#0284c7;text-decoration:underline;">
-          Leer el Contrato de Uso y Términos y Condiciones completos (versión 1.2)
+          Leer los Términos y Condiciones y Contrato de Uso completos de VEL
         </a>
       </div>
       <label for="vel-chk-contrato-v12"
              style="display:flex;align-items:flex-start;gap:10px;font-size:13px;line-height:1.45;color:#1e293b;cursor:pointer;">
         <input id="vel-chk-contrato-v12"
                type="checkbox"
+               required
                autocomplete="off"
                style="margin-top:3px;width:16px;height:16px;flex-shrink:0;cursor:pointer;" />
         <span>
-          He leído y acepto expresamente el <strong>Contrato de Uso VEL versión 1.2</strong> y sus Términos y Condiciones.
+          He leído y acepto los Términos y Condiciones de VEL
         </span>
       </label>
     </div>
@@ -191,7 +192,7 @@
     </p>
 
     <a id="vel-btn-entrar-pwa"
-       href="https://proyecto-vel.pages.dev/"
+       href="https://vel-core-cloudflare-01.pb927057.workers.dev/"
        target="_blank"
        rel="noopener noreferrer"
        style="display:none;width:100%;box-sizing:border-box;text-align:center;text-decoration:none;padding:13px 16px;border-radius:8px;background:#00cfe8;color:#0b1220;font-size:15px;font-weight:800;letter-spacing:0.02em;margin-bottom:10px;">
@@ -214,11 +215,11 @@
 
     <div style="margin-top:12px;text-align:center;">
       <a id="vel-link-condiciones"
-         href="https://proyecto-vel.blogspot.com/2026/11/terminos-y-condiciones-y-contrato-de-uso.html"
+         href="https://proyecto-vel.blogspot.com/p/contrato-de-uso.html"
          target="_blank"
          rel="noopener noreferrer"
          style="font-size:12px;font-weight:600;color:#00cfe8;text-decoration:underline;">
-        Consultar Términos, Condiciones y Contrato de Uso (versión 1.2)
+        Consultar Términos, Condiciones y Contrato de Uso
       </a>
     </div>
   </div>
@@ -226,9 +227,9 @@
 
 <script>
 (function () {
-  var CONTRACT_VERSION = '1.2';
-  var CONTRACT_URL = 'https://proyecto-vel.blogspot.com/2026/11/terminos-y-condiciones-y-contrato-de-uso.html';
-  var DEFAULT_VEL_BASE = 'https://proyecto-vel.pages.dev';
+  var CONTRACT_VERSION = '1.0-draft';
+  var CONTRACT_URL = 'https://proyecto-vel.blogspot.com/p/contrato-de-uso.html';
+  var DEFAULT_VEL_BASE = 'https://vel-core-cloudflare-01.pb927057.workers.dev';
   var PENDING_EMAIL_KEY = 'vel_blogger_pending_email';
   var FIREBASE_CONFIG = {
     apiKey: 'AIzaSyAHtyvXUF6gfv1kpOwdDkMrorJlq5pw26A',
@@ -450,7 +451,7 @@
           data.pricing.monto +
           ' ' +
           (data.pricing.moneda || 'ARS') +
-          '. Abona tu mes con Mercado Pago (tarjeta, saldo, Rapipago o Pago Fácil). Antes de ir al pago, lee y acepta el Contrato de Uso VEL versión 1.2.';
+          '. Abona tu mes con Mercado Pago (tarjeta, saldo, Rapipago o Pago Fácil). Antes de ir al pago, lee y acepta los Términos y Condiciones de VEL.';
       }
     } catch (_) {}
   }
@@ -527,171 +528,55 @@
     if (!user || !user.uid) {
       throw new Error('No se identificó al usuario autenticado en Firebase.');
     }
-
-    if (
-      window.firebase &&
-      typeof window.firebase.firestore === 'function' &&
-      window.firebase.firestore.FieldValue &&
-      typeof window.firebase.firestore.FieldValue.serverTimestamp === 'function'
-    ) {
-      var db = window.firebase.firestore();
-      var docRef = db
-        .collection('suscriptores')
-        .doc(user.uid)
-        .collection('historial_contratos')
-        .doc(CONTRACT_VERSION);
-
-      var existingSnap = await docRef.get();
-      if (existingSnap && existingSnap.exists) {
-        var existingData = existingSnap.data() || {};
-        if (
-          existingData.uid === user.uid &&
-          existingData.versionContrato === CONTRACT_VERSION &&
-          existingData.aceptado === true &&
-          existingData.fechaAceptacion
-        ) {
-          return existingData;
-        }
-      }
-
-      try {
-        await docRef.set({
-          uid: user.uid,
-          versionContrato: CONTRACT_VERSION,
-          urlContrato: CONTRACT_URL,
-          aceptado: true,
-          fechaAceptacion: window.firebase.firestore.FieldValue.serverTimestamp()
-        });
-      } catch (writeErr) {
-        try {
-          var retrySnap = await docRef.get();
-          if (retrySnap && retrySnap.exists) {
-            var retryData = retrySnap.data() || {};
-            if (
-              retryData.uid === user.uid &&
-              retryData.versionContrato === CONTRACT_VERSION &&
-              retryData.aceptado === true &&
-              retryData.fechaAceptacion
-            ) {
-              return retryData;
-            }
-          }
-        } catch (_) {}
-        throw writeErr;
-      }
-
-      var verifiedSnap = await docRef.get();
-      if (!verifiedSnap || !verifiedSnap.exists) {
-        throw new Error('No se pudo confirmar la aceptación del contrato en Firestore.');
-      }
-      var verifiedData = verifiedSnap.data() || {};
-      if (
-        verifiedData.uid !== user.uid ||
-        verifiedData.versionContrato !== CONTRACT_VERSION ||
-        verifiedData.aceptado !== true ||
-        !verifiedData.fechaAceptacion
-      ) {
-        throw new Error('El registro de aceptación en Firestore no incluyó versión o fecha del servidor válida.');
-      }
-      return verifiedData;
+    if (!idToken) {
+      throw new Error('No se pudo obtener el token de autenticación de Firebase.');
     }
 
-    var projectId = resolveExistingFirebaseProjectId(authInstance, user);
-    var docPath =
-      'projects/' + encodeURIComponent(projectId) +
-      '/databases/(default)/documents/suscriptores/' + encodeURIComponent(user.uid) +
-      '/historial_contratos/' + encodeURIComponent(CONTRACT_VERSION);
-    var docUrl = 'https://firestore.googleapis.com/v1/' + docPath;
-
-    var existingRes = await fetch(docUrl, {
-      method: 'GET',
-      headers: {
-        'Authorization': 'Bearer ' + idToken,
-        'Accept': 'application/json'
-      }
-    });
-
-    if (existingRes.ok) {
-      var existingDoc = await existingRes.json();
-      var ef = existingDoc && existingDoc.fields ? existingDoc.fields : {};
-      if (
-        ef.uid && ef.uid.stringValue === user.uid &&
-        ef.versionContrato && ef.versionContrato.stringValue === CONTRACT_VERSION &&
-        ef.aceptado && ef.aceptado.booleanValue === true &&
-        ef.fechaAceptacion && ef.fechaAceptacion.timestampValue
-      ) {
-        return existingDoc;
-      }
-    }
-
-    var commitUrl =
-      'https://firestore.googleapis.com/v1/projects/' +
-      encodeURIComponent(projectId) +
-      '/databases/(default)/documents:commit';
-
-    var commitRes = await fetch(commitUrl, {
+    var endpoint = velBase + '/api/account';
+    var res = await fetch(endpoint, {
       method: 'POST',
+      mode: 'cors',
       headers: {
         'Authorization': 'Bearer ' + idToken,
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
       },
       body: JSON.stringify({
-        writes: [
-          {
-            update: {
-              name: docPath,
-              fields: {
-                uid: { stringValue: user.uid },
-                versionContrato: { stringValue: CONTRACT_VERSION },
-                urlContrato: { stringValue: CONTRACT_URL },
-                aceptado: { booleanValue: true }
-              }
-            },
-            updateTransforms: [
-              {
-                fieldPath: 'fechaAceptacion',
-                setToServerValue: 'REQUEST_TIME'
-              }
-            ],
-            currentDocument: { exists: false }
-          }
-        ]
+        action: 'accept_contract',
+        accepted: true
       })
     });
 
-    if (!commitRes.ok) {
-      var commitErrPayload = {};
-      try { commitErrPayload = await commitRes.json(); } catch (_) {}
+    var payload = {};
+    try {
+      payload = await res.json();
+    } catch (_) {
+      payload = {};
+    }
+
+    if (!res.ok || !payload.success || payload.accepted !== true) {
+      if (res.status === 503 && payload.pendingConfig) {
+        throw new Error(
+          payload.error || 'El servidor tiene credenciales de Firebase pendientes de configuración.'
+        );
+      }
       throw new Error(
-        (commitErrPayload && commitErrPayload.error && commitErrPayload.error.message) ||
-        ('Firestore rechazó el registro de aceptación (HTTP ' + commitRes.status + ').')
+        payload.error || ('El servidor no confirmó el registro del contrato (HTTP ' + res.status + ').')
       );
     }
 
-    var verifyRes = await fetch(docUrl, {
-      method: 'GET',
-      headers: {
-        'Authorization': 'Bearer ' + idToken,
-        'Accept': 'application/json'
-      }
-    });
-
-    if (!verifyRes.ok) {
-      throw new Error('No se pudo verificar el registro de aceptación en Firebase.');
-    }
-
-    var verifiedDoc = await verifyRes.json();
-    var vf = verifiedDoc && verifiedDoc.fields ? verifiedDoc.fields : {};
+    var acceptance = payload.acceptance || {};
     if (
-      !vf.uid || vf.uid.stringValue !== user.uid ||
-      !vf.versionContrato || vf.versionContrato.stringValue !== CONTRACT_VERSION ||
-      !vf.aceptado || vf.aceptado.booleanValue !== true ||
-      !vf.fechaAceptacion || !vf.fechaAceptacion.timestampValue
+      acceptance.uid !== user.uid ||
+      acceptance.versionContrato !== CONTRACT_VERSION ||
+      acceptance.urlContrato !== CONTRACT_URL ||
+      acceptance.aceptado !== true ||
+      !acceptance.fechaAceptacion
     ) {
-      throw new Error('La aceptación registrada en Firebase no tiene los datos completos.');
+      throw new Error('La confirmación devuelta por el servidor no incluye los datos completos de aceptación.');
     }
 
-    return verifiedDoc;
+    return acceptance;
   }
 
   async function refreshDownloadAccess(user) {
@@ -721,7 +606,7 @@
       }
 
       if (res.ok && data.authorized) {
-        var targetUrl = data.downloadUrl && data.downloadUrl.indexOf('http') === 0
+        var targetUrl = data.downloadUrl && data.downloadUrl.indexOf('https://') === 0
           ? data.downloadUrl
           : (velBase + '/');
         setAccessUnlocked(targetUrl, data.venceEl);
@@ -971,7 +856,7 @@
     clearError();
 
     if (!velBase || velBase.indexOf('https://') !== 0) {
-      showError('La URL base de Cloudflare Pages configurada en el bloque no es válida.');
+      showError('La URL base de Cloudflare Workers configurada en el bloque no es válida.');
       return;
     }
 
@@ -985,7 +870,7 @@
     }
 
     if (!contractCheckbox.checked) {
-      showError('Debes marcar la casilla de aceptación del Contrato de Uso VEL versión 1.2 para continuar.');
+      showError('Debes marcar la casilla «He leído y acepto los Términos y Condiciones de VEL» para continuar.');
       syncActionButtonState();
       return;
     }
@@ -1006,7 +891,7 @@
           ? acceptErr.message
           : 'Error desconocido al guardar la aceptación en Firebase.';
         throw new Error(
-          'No se pudo registrar la aceptación del Contrato de Uso VEL versión 1.2 en Firebase (' +
+          'No se pudo registrar la aceptación de los Términos y Condiciones de VEL en Firebase (' +
             acceptMsg +
             '). Por seguridad, no se redirigió a Mercado Pago.'
         );
