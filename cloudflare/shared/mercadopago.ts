@@ -8,7 +8,9 @@ import {
 const MP_BASE_URL = 'https://api.mercadopago.com';
 
 export function getMpAccessToken(env: CloudflareEnv = {}): string {
-  const token = env.MP_ACCESS_TOKEN || env.MERCADOPAGO_ACCESS_TOKEN || '';
+  const primary = String(env.MP_ACCESS_TOKEN ?? '').trim();
+  const fallback = String(env.MERCADOPAGO_ACCESS_TOKEN ?? '').trim();
+  const token = primary || fallback;
   if (!token) {
     console.warn('Advertencia: MP_ACCESS_TOKEN pendiente de configuración en variables de entorno.');
   }
@@ -305,6 +307,133 @@ export async function getPayment(
     return {
       success: false,
       error: `Error al consultar pago ${paymentId}: ${safeErrorMessage}`
+    };
+  }
+}
+
+export interface MercadoPagoMerchantOrderPayment {
+  id: number | string;
+  transaction_amount?: number;
+  total_paid_amount?: number;
+  status?: string;
+  status_detail?: string;
+  currency_id?: string;
+  date_approved?: string | null;
+}
+
+export interface MercadoPagoMerchantOrder {
+  id: number | string;
+  status?: string;
+  external_reference?: string | null;
+  preference_id?: string | null;
+  payments?: MercadoPagoMerchantOrderPayment[];
+}
+
+export async function getMerchantOrder(
+  orderId: string,
+  env: CloudflareEnv = {},
+  fetchFn: typeof fetch = fetch
+): Promise<{
+  success: boolean;
+  pendingConfig?: boolean;
+  httpStatus?: number;
+  data?: MercadoPagoMerchantOrder;
+  error?: string;
+}> {
+  const cleanOrderId = String(orderId || '').trim();
+  if (!cleanOrderId) {
+    return {
+      success: false,
+      error: 'Identificador de Merchant Order inválido o vacío.'
+    };
+  }
+
+  const accessToken = getMpAccessToken(env);
+  if (!accessToken) {
+    return {
+      success: false,
+      pendingConfig: true,
+      error: 'MP_ACCESS_TOKEN pendiente de configuración en Cloudflare.'
+    };
+  }
+
+  try {
+    const response = await fetchFn(
+      `${MP_BASE_URL}/merchant_orders/${encodeURIComponent(cleanOrderId)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${accessToken}`
+        }
+      }
+    );
+
+    const rawText = await response.text();
+    let resJson: Record<string, any> | null = null;
+    if (rawText) {
+      try {
+        resJson = JSON.parse(rawText) as Record<string, any>;
+      } catch {
+        resJson = null;
+      }
+    }
+
+    if (!response.ok) {
+      const mpError = typeof resJson?.error === 'string' ? resJson.error : null;
+      const mpMessage =
+        typeof resJson?.message === 'string' && resJson.message.trim()
+          ? resJson.message.trim()
+          : null;
+
+      console.error({
+        orderId: cleanOrderId,
+        httpStatus: response.status,
+        mpError,
+        mpMessage
+      });
+
+      const detail = mpMessage || mpError || `HTTP ${response.status}`;
+      return {
+        success: false,
+        httpStatus: response.status,
+        error: `Error al consultar merchant_order ${cleanOrderId} (HTTP ${response.status}): ${detail}`
+      };
+    }
+
+    if (!resJson) {
+      console.error({
+        orderId: cleanOrderId,
+        httpStatus: response.status,
+        mpError: 'invalid_json',
+        mpMessage: 'Respuesta 2xx sin JSON válido de Mercado Pago.'
+      });
+      return {
+        success: false,
+        httpStatus: response.status,
+        error: `Error al consultar merchant_order ${cleanOrderId} (HTTP ${response.status}): Respuesta sin JSON válido de Mercado Pago.`
+      };
+    }
+
+    return { success: true, data: resJson as MercadoPagoMerchantOrder };
+  } catch (err: any) {
+    const rawErrMessage =
+      typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : 'Error de red.';
+    const safeErrorMessage = rawErrMessage
+      .split(accessToken)
+      .join('[REDACTED]')
+      .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+      .replace(/APP_USR-[A-Za-z0-9-]+/gi, '[REDACTED]')
+      .replace(/TEST-[A-Za-z0-9-]+/gi, '[REDACTED]');
+
+    console.error({
+      orderId: cleanOrderId,
+      errorName: typeof err?.name === 'string' ? err.name : 'Error',
+      errorMessage: safeErrorMessage
+    });
+
+    return {
+      success: false,
+      error: `Error al consultar merchant_order ${cleanOrderId}: ${safeErrorMessage}`
     };
   }
 }
