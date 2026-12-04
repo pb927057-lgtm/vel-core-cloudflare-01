@@ -5,7 +5,9 @@ import {
 } from '../../cloudflare/shared/firebaseRest';
 import { getQueryParams, jsonResponse, parseJsonBody } from '../../cloudflare/shared/http';
 import {
+  getMerchantOrder,
   getPayment,
+  MercadoPagoMerchantOrder,
   verifyMpWebhookSignature,
   VerifyWebhookSignatureOptions
 } from '../../cloudflare/shared/mercadopago';
@@ -34,6 +36,16 @@ export interface PaymentWebhookDeps {
     paymentId: string,
     env?: CloudflareEnv
   ) => Promise<{ success: boolean; pendingConfig?: boolean; httpStatus?: number; data?: any; error?: string }>;
+  fetchMerchantOrder?: (
+    orderId: string,
+    env?: CloudflareEnv
+  ) => Promise<{
+    success: boolean;
+    pendingConfig?: boolean;
+    httpStatus?: number;
+    data?: MercadoPagoMerchantOrder;
+    error?: string;
+  }>;
   getPricing?: (env?: CloudflareEnv) => Promise<PricingConfig>;
   hasDbCredentials?: (env?: CloudflareEnv) => boolean;
   getPaymentStore?: (env: CloudflareEnv) => PaymentTransactionStore;
@@ -147,6 +159,77 @@ export async function handlePaymentWebhook(
     });
   }
 
+  const paymentData = mpPayment.data as VerifiedMercadoPagoPayment;
+  const orderIdRaw = paymentData?.order?.id;
+  const orderId = orderIdRaw !== undefined && orderIdRaw !== null ? String(orderIdRaw).trim() : '';
+  const paymentStatusLower = String(paymentData?.status || '').toLowerCase().trim();
+  const paymentStatusDetailLower = String(paymentData?.status_detail || '').toLowerCase().trim();
+  const isReversalCandidate =
+    paymentStatusLower === 'refunded' ||
+    paymentStatusLower === 'charged_back' ||
+    paymentStatusLower === 'cancelled' ||
+    paymentStatusDetailLower === 'partially_refunded' ||
+    Number(paymentData?.transaction_amount_refunded ?? 0) > 0;
+
+  let resolvedPreferenceId: string | null = null;
+
+  if (!paymentData?.preapproval_id && orderId && (paymentStatusLower === 'approved' || isReversalCandidate)) {
+    const fetchOrderFn =
+      deps.fetchMerchantOrder || ((oid: string) => getMerchantOrder(oid, env));
+    const orderRes = await fetchOrderFn(orderId, env);
+
+    if (!orderRes.success || !orderRes.data) {
+      if (orderRes.pendingConfig) {
+        return jsonResponse(503, {
+          pendingConfig: true,
+          missingVariables: ['MP_ACCESS_TOKEN'],
+          error: orderRes.error || 'MP_ACCESS_TOKEN pendiente de configuración en Cloudflare.'
+        });
+      }
+
+      return jsonResponse(502, {
+        received: true,
+        processed: false,
+        retryable: true,
+        grantedDays: 0,
+        error:
+          orderRes.error ||
+          'No se pudo verificar la Merchant Order asociada al pago en la API de Mercado Pago.'
+      });
+    }
+
+    const merchantOrder = orderRes.data;
+    const paymentExtRef = String(paymentData.external_reference || '').trim();
+    const orderExtRef = String(merchantOrder.external_reference || '').trim();
+    if (orderExtRef && paymentExtRef && orderExtRef !== paymentExtRef) {
+      return jsonResponse(422, {
+        received: true,
+        processed: false,
+        grantedDays: 0,
+        reason: `Inconsistencia entre external_reference del pago (${paymentExtRef}) y la Merchant Order (${orderExtRef}).`
+      });
+    }
+
+    const paymentIdStr = String(paymentData.id || '').trim();
+    const orderPayments = Array.isArray(merchantOrder.payments) ? merchantOrder.payments : null;
+    if (
+      !orderPayments ||
+      !orderPayments.some((item) => item && String(item.id ?? '').trim() === paymentIdStr)
+    ) {
+      return jsonResponse(422, {
+        received: true,
+        processed: false,
+        grantedDays: 0,
+        reason: `El pago ${paymentIdStr} no figura asociado dentro de la Merchant Order ${orderId}.`
+      });
+    }
+
+    const orderPrefId = String(merchantOrder.preference_id || '').trim();
+    if (orderPrefId) {
+      resolvedPreferenceId = orderPrefId;
+    }
+  }
+
   try {
     const getPricingFn = deps.getPricing || (() => getCurrentPricing(env));
     const expectedPricing = await getPricingFn(env);
@@ -157,9 +240,10 @@ export async function handlePaymentWebhook(
 
     const outcome = await processVerifiedPaymentAtomic(
       store,
-      mpPayment.data as VerifiedMercadoPagoPayment,
+      paymentData,
       expectedPricing,
-      now
+      now,
+      { resolvedPreferenceId }
     );
 
     if (!outcome.ok) {
@@ -183,6 +267,7 @@ export async function handlePaymentWebhook(
       uid: outcome.uid,
       estado: outcome.newEstado,
       venceEl: outcome.newVenceEl,
+      preferenceId: outcome.preferenceId ?? null,
       reason: outcome.reason
     });
   } catch (err: any) {
