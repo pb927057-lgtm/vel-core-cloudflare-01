@@ -180,3 +180,5 @@ export interface CloudflarePagesContext {
   env: CloudflareEnv;
   params?: Record<string, string | string[]>;
 }
+export const OFFICIAL_CONTRACT_VERSION = '1.2';
+export const OFFICIAL_CONTRACT_URL = 'https://proyecto-vel.blogspot.com/p/contrato-de-uso.html';
