@@ -24,16 +24,17 @@ import {
 import { resolveEffectiveSubscriberPricing } from '../../cloudflare/shared/paymentRenewalService';
 import { getCurrentPricing, PricingUnavailableError } from '../../cloudflare/shared/pricingService';
 import { createSubscriptionPass } from '../../cloudflare/shared/subscriptionAccess';
-import type {
-  CloudflareEnv,
-  CloudflarePagesContext,
-  PreferenciaPagoRecord,
-  PricingConfig,
-  SuscriptorAdminRecord
+import {
+  OFFICIAL_CONTRACT_URL,
+  OFFICIAL_CONTRACT_VERSION,
+  type CloudflareEnv,
+  type CloudflarePagesContext,
+  type PreferenciaPagoRecord,
+  type PricingConfig,
+  type SuscriptorAdminRecord
 } from '../../cloudflare/shared/types';
 
-export const OFFICIAL_CONTRACT_URL = 'https://proyecto-vel.blogspot.com/p/contrato-de-uso.html';
-export const OFFICIAL_CONTRACT_VERSION = '1.0-draft';
+export { OFFICIAL_CONTRACT_URL, OFFICIAL_CONTRACT_VERSION };
 
 export interface CreatePreferenceDeps {
   verifyToken?: (authHeader?: string, env?: CloudflareEnv) => Promise<TokenVerificationResult>;
@@ -101,19 +102,30 @@ export async function defaultRecordPreferenceIntent(
 
   await client.runTransaction(async (tx) => {
     const existing = await tx.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
+    const existingPref = await tx.getDocument<PreferenciaPagoRecord>(
+      `preferencias_pago/${preferenceId}`
+    );
 
-    const prefRecord: PreferenciaPagoRecord = {
-      preferenceId,
-      uid,
-      email,
-      amount: effectivePricing.monto,
-      currencyId: effectivePricing.moneda,
-      isHistoricalPrice: effectivePricing.isHistorical,
-      modalidadComercial: 'manual_30d',
-      status: 'created',
-      createdAt: nowIso
-    };
-    tx.setDocument(`preferencias_pago/${preferenceId}`, prefRecord, false);
+    if (existingPref && existingPref.uid && existingPref.uid !== uid) {
+      throw new Error(
+        `Conflicto de propiedad al registrar preferencia ${preferenceId}: pertenece a otra cuenta.`
+      );
+    }
+
+    if (!existingPref) {
+      const prefRecord: PreferenciaPagoRecord = {
+        preferenceId,
+        uid,
+        email,
+        amount: effectivePricing.monto,
+        currencyId: effectivePricing.moneda,
+        isHistoricalPrice: effectivePricing.isHistorical,
+        modalidadComercial: 'manual_30d',
+        status: 'created',
+        createdAt: nowIso
+      };
+      tx.createDocument(`preferencias_pago/${preferenceId}`, prefRecord);
+    }
 
     const basePatch: Record<string, any> = {
       uid,
