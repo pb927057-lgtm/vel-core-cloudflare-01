@@ -1,3 +1,4 @@
+
 import {
   buildBloggerCorsHeaders,
   isOriginAllowedForBlogger
@@ -27,11 +28,16 @@ import {
 } from '../../cloudflare/shared/http';
 import { cancelPreapproval } from '../../cloudflare/shared/mercadopago';
 import { evaluateSubscriberAccess } from '../../cloudflare/shared/subscriptionAccess';
-import type { CloudflareEnv, CloudflarePagesContext } from '../../cloudflare/shared/types';
+import {
+  OFFICIAL_CONTRACT_URL,
+  OFFICIAL_CONTRACT_VERSION,
+  type CloudflareEnv,
+  type CloudflarePagesContext
+} from '../../cloudflare/shared/types';
+
+export { OFFICIAL_CONTRACT_URL, OFFICIAL_CONTRACT_VERSION };
 
 export const ACCOUNT_DELETION_CONFIRM_KEYWORD = 'ELIMINAR CUENTA';
-export const OFFICIAL_CONTRACT_URL = 'https://proyecto-vel.blogspot.com/p/contrato-de-uso.html';
-export const OFFICIAL_CONTRACT_VERSION = '1.0-draft';
 
 export interface ContractAcceptanceRecord {
   uid: string;
@@ -82,6 +88,7 @@ export async function defaultRecordContractAcceptance(
 
   const txResult = await client.runTransaction(async (tx) => {
     const existing = await tx.getDocument<Record<string, any>>(docPath);
+
     if (
       existing &&
       existing.uid === cleanUid &&
@@ -130,6 +137,7 @@ export async function defaultRecordContractAcceptance(
   });
 
   const verified = await client.getDocument<Record<string, any>>(docPath);
+
   if (
     !verified ||
     verified.uid !== cleanUid ||
@@ -138,7 +146,9 @@ export async function defaultRecordContractAcceptance(
     verified.aceptado !== true ||
     !verified.fechaAceptacion
   ) {
-    throw new Error('No se pudo confirmar la persistencia de la aceptación contractual en Firestore.');
+    throw new Error(
+      'No se pudo confirmar la persistencia de la aceptación contractual en Firestore.'
+    );
   }
 
   return {
@@ -183,7 +193,11 @@ export async function handleAccountRequest(
     return emptyResponse(204, corsHeaders);
   }
 
-  if (request.method !== 'GET' && request.method !== 'POST' && request.method !== 'DELETE') {
+  if (
+    request.method !== 'GET' &&
+    request.method !== 'POST' &&
+    request.method !== 'DELETE'
+  ) {
     return jsonResponse(
       405,
       {
@@ -195,7 +209,8 @@ export async function handleAccountRequest(
   }
 
   const authHeader = request.headers.get('authorization') ?? undefined;
-  const verifyTokenFn = deps.verifyToken || ((hdr?: string) => verifyUserTokenStrict(hdr, env));
+  const verifyTokenFn =
+    deps.verifyToken || ((hdr?: string) => verifyUserTokenStrict(hdr, env));
   const tokenCheck = await verifyTokenFn(authHeader, env);
 
   if (!tokenCheck.authenticated) {
@@ -237,8 +252,10 @@ export async function handleAccountRequest(
   }
 
   const checkDbCreds = deps.hasDbCredentials || hasFirebaseAdminCredentials;
+
   if (!checkDbCreds(env)) {
     const pending = getFirebaseAdminPendingConfigResponse(env);
+
     return jsonResponse(
       503,
       {
@@ -255,21 +272,25 @@ export async function handleAccountRequest(
   const store = deps.getDeviceStore
     ? deps.getDeviceStore(env)
     : createFirestoreRestDeviceStore(createFirestoreRestClient(env));
+
   const now = deps.nowProvider ? deps.nowProvider() : new Date();
 
   try {
     if (request.method === 'GET') {
       const [subscriber, linkedDevices, contractAccepted] = await Promise.all([
-        store.getSubscriber ? store.getSubscriber(tokenCheck.uid) : Promise.resolve(null),
+        store.getSubscriber
+          ? store.getSubscriber(tokenCheck.uid)
+          : Promise.resolve(null),
         store.listDevicesBySubscriptionUid
           ? store.listDevicesBySubscriptionUid(tokenCheck.uid)
           : Promise.resolve([]),
         store.hasAcceptedContract
-         ? store.hasAcceptedContract(tokenCheck.uid, OFFICIAL_CONTRACT_VERSION)
+          ? store.hasAcceptedContract(tokenCheck.uid, OFFICIAL_CONTRACT_VERSION)
           : Promise.resolve(false)
       ]);
 
       const evaluation = evaluateSubscriberAccess(subscriber, now);
+
       if (
         subscriber &&
         !evaluation.active &&
@@ -329,6 +350,7 @@ export async function handleAccountRequest(
     }
 
     const parsed = await parseJsonBody(request);
+
     if (!parsed.ok) {
       return jsonResponse(
         400,
@@ -342,7 +364,9 @@ export async function handleAccountRequest(
 
     const body = parsed.data || {};
     const action =
-      request.method === 'DELETE' ? 'deactivate' : String(body.action || 'register').trim();
+      request.method === 'DELETE'
+        ? 'deactivate'
+        : String(body.action || 'register').trim();
 
     if (action === 'register') {
       const outcome = await ensureSubscriberAccountAtomic(
@@ -373,10 +397,11 @@ export async function handleAccountRequest(
         store.listDevicesBySubscriptionUid
           ? store.listDevicesBySubscriptionUid(tokenCheck.uid)
           : Promise.resolve([]),
-      store.hasAcceptedContract
-  ? store.hasAcceptedContract(tokenCheck.uid, OFFICIAL_CONTRACT_VERSION)
-  : Promise.resolve(false)
+        store.hasAcceptedContract
+          ? store.hasAcceptedContract(tokenCheck.uid, OFFICIAL_CONTRACT_VERSION)
+          : Promise.resolve(false)
       ]);
+
       const evaluation = evaluateSubscriberAccess(outcome.subscriber, now);
 
       return jsonResponse(
@@ -419,7 +444,8 @@ export async function handleAccountRequest(
           {
             success: false,
             code: 'CONTRACT_ACCEPTANCE_REQUIRED',
-            error: 'Debes aceptar expresamente los Términos y Condiciones de VEL para registrar la aceptación.'
+            error:
+              'Debes aceptar expresamente los Términos y Condiciones de VEL para registrar la aceptación.'
           },
           corsHeaders
         );
@@ -428,13 +454,15 @@ export async function handleAccountRequest(
       const existingSub = store.getSubscriber
         ? await store.getSubscriber(tokenCheck.uid)
         : null;
+
       if (existingSub?.estado === 'cancelado' && existingSub?.bajaSolicitadaEl) {
         return jsonResponse(
           403,
           {
             success: false,
             code: 'ACCOUNT_DEACTIVATED',
-            error: 'Esta cuenta fue dada de baja previamente y no puede registrar nuevas aceptaciones.'
+            error:
+              'Esta cuenta fue dada de baja previamente y no puede registrar nuevas aceptaciones.'
           },
           corsHeaders
         );
@@ -443,6 +471,7 @@ export async function handleAccountRequest(
       const recordContractFn =
         deps.recordContractAcceptance ||
         ((uid: string, ts: Date) => defaultRecordContractAcceptance(uid, ts, env));
+
       const contractResult = await recordContractFn(tokenCheck.uid, now, env);
 
       return jsonResponse(
@@ -485,10 +514,13 @@ export async function handleAccountRequest(
         : null;
 
       let mpSubscriptionCancelled = false;
+
       if (existingSub?.mpPreapprovalId) {
         const cancelMpFn =
           deps.cancelMpPreapproval || ((id: string) => cancelPreapproval(id, env));
+
         const mpRes = await cancelMpFn(existingSub.mpPreapprovalId, env);
+
         if (!mpRes.success) {
           return jsonResponse(
             502,
@@ -502,10 +534,14 @@ export async function handleAccountRequest(
             corsHeaders
           );
         }
+
         mpSubscriptionCancelled = true;
       }
 
-      const reason = String(body.reason || 'Baja de cuenta solicitada por el titular').trim();
+      const reason = String(
+        body.reason || 'Baja de cuenta solicitada por el titular'
+      ).trim();
+
       const deactivation = await deactivateAccountAndDevicesAtomic(
         store,
         tokenCheck.uid,
@@ -527,6 +563,7 @@ export async function handleAccountRequest(
 
       const deleteAuthFn =
         deps.deleteAuthUser || ((uid: string) => deleteFirebaseAuthUser(env, uid));
+
       const authDel = await deleteAuthFn(tokenCheck.uid, env);
 
       return jsonResponse(
@@ -569,6 +606,8 @@ export async function handleAccountRequest(
   }
 }
 
-export const onRequest = async (context: CloudflarePagesContext): Promise<Response> => {
+export const onRequest = async (
+  context: CloudflarePagesContext
+): Promise<Response> => {
   return handleAccountRequest(context);
 };
