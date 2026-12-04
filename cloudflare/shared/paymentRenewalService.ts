@@ -1,7 +1,13 @@
 import type { FirestoreRestClient } from './firebaseRest';
-import type { PagoProcesadoRecord, PricingConfig, SuscriptorAdminRecord } from './types';
+import type {
+  PagoProcesadoRecord,
+  PreferenciaPagoRecord,
+  PricingConfig,
+  SuscriptorAdminRecord
+} from './types';
 
 export const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+export const OFFICIAL_PLAN_NAME = 'Suscripción mensual VEL';
 
 export interface VerifiedMercadoPagoPayment {
   id: string | number;
@@ -15,8 +21,13 @@ export interface VerifiedMercadoPagoPayment {
   payment_type_id?: string;
   date_approved?: string | null;
   preapproval_id?: string | null;
+  preference_id?: string | null;
   metadata?: Record<string, any> | null;
   order?: { id?: string | number } | null;
+}
+
+export interface ProcessVerifiedPaymentOptions {
+  resolvedPreferenceId?: string | null;
 }
 
 export interface PaymentRenewalOutcome {
@@ -29,6 +40,7 @@ export interface PaymentRenewalOutcome {
   uid?: string;
   paymentId?: string;
   paymentStatus?: string;
+  preferenceId?: string | null;
   previousVenceEl?: string | null;
   newVenceEl?: string | null;
   newEstado?: SuscriptorAdminRecord['estado'];
@@ -38,6 +50,7 @@ export interface AtomicRenewalContext {
   getProcessedPayment: (paymentId: string) => Promise<PagoProcesadoRecord | null>;
   getSubscriber: (uid: string) => Promise<SuscriptorAdminRecord | null>;
   getSubscriberPayments: (uid: string) => Promise<PagoProcesadoRecord[]>;
+  getPreference?: (preferenceId: string) => Promise<PreferenciaPagoRecord | null>;
   saveProcessedPayment: (record: PagoProcesadoRecord) => void;
   updateProcessedPayment: (paymentId: string, patch: Partial<PagoProcesadoRecord>) => void;
   updateSubscriber: (uid: string, patch: Partial<SuscriptorAdminRecord> & Record<string, any>) => void;
@@ -143,7 +156,8 @@ export async function processVerifiedPaymentAtomic(
   store: PaymentTransactionStore,
   payment: VerifiedMercadoPagoPayment,
   currentPricing: PricingConfig,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: ProcessVerifiedPaymentOptions = {}
 ): Promise<PaymentRenewalOutcome> {
   const paymentId = String(payment.id || '').trim();
   const paymentStatus = String(payment.status || '').toLowerCase().trim();
@@ -195,6 +209,20 @@ export async function processVerifiedPaymentAtomic(
   const netAmount = Number.isFinite(grossAmount) ? grossAmount - refundedAmount : NaN;
   const currency = String(payment.currency_id || '').toUpperCase().trim();
 
+  const resolvedFromOrder =
+    typeof options.resolvedPreferenceId === 'string' && options.resolvedPreferenceId.trim()
+      ? options.resolvedPreferenceId.trim()
+      : null;
+  const explicitPaymentPrefId =
+    typeof payment.preference_id === 'string' && payment.preference_id.trim()
+      ? payment.preference_id.trim()
+      : typeof payment.metadata?.preference_id === 'string' &&
+          String(payment.metadata.preference_id).trim()
+        ? String(payment.metadata.preference_id).trim()
+        : null;
+
+  const candidatePreferenceId = resolvedFromOrder || explicitPaymentPrefId || null;
+
   const isExplicitReversalStatus =
     paymentStatus === 'refunded' ||
     paymentStatus === 'charged_back' ||
@@ -205,14 +233,35 @@ export async function processVerifiedPaymentAtomic(
     (refundedAmount > 0 && Number.isFinite(grossAmount) && refundedAmount < grossAmount);
 
   return store.runTransaction(async (ctx) => {
+    // Todas las lecturas deben ejecutarse antes de cualquier escritura en la transacción.
     const alreadyProcessed = await ctx.getProcessedPayment(paymentId);
     const subscriber = await ctx.getSubscriber(externalRef);
     const subscriberPayments = await ctx.getSubscriberPayments(externalRef);
+
+    const preferenceIdsToRead = new Set<string>();
+    if (candidatePreferenceId) {
+      preferenceIdsToRead.add(candidatePreferenceId);
+    }
+    if (alreadyProcessed?.preferenceId && String(alreadyProcessed.preferenceId).trim()) {
+      preferenceIdsToRead.add(String(alreadyProcessed.preferenceId).trim());
+    }
+
+    const loadedPreferences = new Map<string, PreferenciaPagoRecord | null>();
+    if (ctx.getPreference && preferenceIdsToRead.size > 0) {
+      for (const prefId of preferenceIdsToRead) {
+        const prefDoc = await ctx.getPreference(prefId);
+        loadedPreferences.set(prefId, prefDoc);
+      }
+    }
 
     if (isExplicitReversalStatus || isPartialRefund) {
       const revertReason = isExplicitReversalStatus ? paymentStatus : 'partially_refunded';
 
       if (alreadyProcessed) {
+        const trackedPrefId = alreadyProcessed.preferenceId
+          ? String(alreadyProcessed.preferenceId).trim()
+          : null;
+
         if (alreadyProcessed.reverted || alreadyProcessed.status === 'reverted') {
           return {
             ok: true,
@@ -222,6 +271,7 @@ export async function processVerifiedPaymentAtomic(
             uid: externalRef,
             paymentId,
             paymentStatus,
+            preferenceId: trackedPrefId,
             previousVenceEl: subscriber?.venceEl || null,
             newVenceEl: subscriber?.venceEl || null,
             newEstado: subscriber?.estado,
@@ -265,8 +315,16 @@ export async function processVerifiedPaymentAtomic(
           });
         }
 
-        if (ctx.markPreferenceStatus && alreadyProcessed.preferenceId) {
-          ctx.markPreferenceStatus(alreadyProcessed.preferenceId, 'reverted', paymentId);
+        if (ctx.markPreferenceStatus && trackedPrefId) {
+          const prefDoc = ctx.getPreference
+            ? loadedPreferences.get(trackedPrefId) ?? null
+            : undefined;
+          if (
+            prefDoc === undefined ||
+            (prefDoc !== null && (!prefDoc.uid || prefDoc.uid === externalRef))
+          ) {
+            ctx.markPreferenceStatus(trackedPrefId, 'reverted', paymentId);
+          }
         }
 
         return {
@@ -276,6 +334,7 @@ export async function processVerifiedPaymentAtomic(
           uid: externalRef,
           paymentId,
           paymentStatus: revertReason,
+          preferenceId: trackedPrefId,
           previousVenceEl: subscriber?.venceEl || null,
           newVenceEl,
           newEstado: nextEstado,
@@ -292,6 +351,7 @@ export async function processVerifiedPaymentAtomic(
         uid: externalRef,
         paymentId,
         paymentStatus: revertReason,
+        preferenceId: candidatePreferenceId,
         previousVenceEl: subscriber?.venceEl || null,
         newVenceEl: subscriber?.venceEl || null,
         newEstado: subscriber?.estado,
@@ -306,6 +366,7 @@ export async function processVerifiedPaymentAtomic(
         uid: externalRef,
         paymentId,
         paymentStatus,
+        preferenceId: candidatePreferenceId,
         reason: `Pago en estado '${paymentStatus}': no se conceden días de servicio hasta su acreditación ('approved').`
       };
     }
@@ -318,6 +379,7 @@ export async function processVerifiedPaymentAtomic(
         uid: externalRef,
         paymentId,
         paymentStatus,
+        preferenceId: alreadyProcessed.preferenceId ?? null,
         previousVenceEl: alreadyProcessed.previousVenceEl,
         newVenceEl: alreadyProcessed.newVenceEl,
         newEstado: subscriber?.estado,
@@ -332,11 +394,29 @@ export async function processVerifiedPaymentAtomic(
         uid: externalRef,
         paymentId,
         paymentStatus,
+        preferenceId: candidatePreferenceId,
         reason: `Suscriptor ${externalRef} no localizado en Firestore (suscriptores/{uid}).`
       };
     }
 
+    const matchedPreference = candidatePreferenceId
+      ? loadedPreferences.get(candidatePreferenceId) ?? null
+      : null;
+
+    if (candidatePreferenceId && matchedPreference && matchedPreference.uid !== externalRef) {
+      return {
+        ok: false,
+        grantedDays: 0,
+        uid: externalRef,
+        paymentId,
+        paymentStatus,
+        preferenceId: candidatePreferenceId,
+        reason: `La preferencia ${candidatePreferenceId} pertenece a otra cuenta y no puede aplicarse al suscriptor ${externalRef}.`
+      };
+    }
+
     const isCheckoutProPayment =
+      Boolean(candidatePreferenceId) ||
       payment.metadata?.circuito === 'checkout_pro' ||
       subscriber.modalidadComercial === 'manual_30d' ||
       Boolean(subscriber.mpPreferenceId) ||
@@ -363,6 +443,7 @@ export async function processVerifiedPaymentAtomic(
         paymentId,
         paymentStatus,
         uid: externalRef,
+        preferenceId: candidatePreferenceId,
         reason: `Moneda recibida (${currency || 'N/A'}) no coincide con la tarifa esperada (${effectivePricing.moneda}).`
       };
     }
@@ -374,6 +455,7 @@ export async function processVerifiedPaymentAtomic(
         paymentId,
         paymentStatus,
         uid: externalRef,
+        preferenceId: candidatePreferenceId,
         reason: `Importe neto acreditado (${netAmount}) inferior al precio aplicable (${effectivePricing.monto} ${effectivePricing.moneda}).`
       };
     }
@@ -382,10 +464,12 @@ export async function processVerifiedPaymentAtomic(
     const { newVenceEl } = calculateThirtyDayRenewal(previousVenceEl, now);
     const nowIso = now.toISOString();
     const dateApproved = payment.date_approved || nowIso;
-    const preferenceId =
-      (payment.metadata?.preference_id ? String(payment.metadata.preference_id) : null) ||
-      subscriber.mpPreferenceId ||
-      null;
+    const preferenceId = candidatePreferenceId;
+
+    const normalizedPlan =
+      typeof subscriber.plan === 'string' && subscriber.plan.trim()
+        ? subscriber.plan.trim()
+        : OFFICIAL_PLAN_NAME;
 
     const preservedPrecioContratado = effectivePricing.isHistorical
       ? Number(subscriber.precioContratado)
@@ -419,6 +503,7 @@ export async function processVerifiedPaymentAtomic(
     ctx.saveProcessedPayment(paymentRecord);
     ctx.updateSubscriber(externalRef, {
       estado: 'activo',
+      plan: normalizedPlan,
       modalidadComercial: 'manual_30d',
       venceEl: newVenceEl,
       fechaUltimoPago: dateApproved,
@@ -432,7 +517,11 @@ export async function processVerifiedPaymentAtomic(
       ultimaActualizacion: nowIso
     });
 
-    if (ctx.markPreferenceStatus && preferenceId) {
+    const canMarkPreference =
+      Boolean(ctx.markPreferenceStatus && preferenceId) &&
+      (!ctx.getPreference || matchedPreference !== null);
+
+    if (canMarkPreference && ctx.markPreferenceStatus && preferenceId) {
       ctx.markPreferenceStatus(preferenceId, 'paid', paymentId);
     }
 
@@ -443,6 +532,7 @@ export async function processVerifiedPaymentAtomic(
       uid: externalRef,
       paymentId,
       paymentStatus,
+      preferenceId,
       previousVenceEl,
       newVenceEl,
       newEstado: 'activo'
@@ -476,6 +566,9 @@ export function createFirestoreRestPaymentStore(
             });
             return rows.map((row) => row.data);
           },
+          async getPreference(preferenceId: string): Promise<PreferenciaPagoRecord | null> {
+            return tx.getDocument<PreferenciaPagoRecord>(`preferencias_pago/${preferenceId}`);
+          },
           saveProcessedPayment(record: PagoProcesadoRecord): void {
             tx.setDocument(`pagos_procesados/${record.paymentId}`, record, false);
           },
@@ -486,15 +579,11 @@ export function createFirestoreRestPaymentStore(
             tx.updateDocument(`suscriptores/${uid}`, patch);
           },
           markPreferenceStatus(preferenceId: string, status: 'paid' | 'reverted', paymentId: string): void {
-            tx.setDocument(
-              `preferencias_pago/${preferenceId}`,
-              {
-                status,
-                paymentId,
-                updatedAt: new Date().toISOString()
-              },
-              true
-            );
+            tx.updateDocument(`preferencias_pago/${preferenceId}`, {
+              status,
+              paymentId,
+              updatedAt: new Date().toISOString()
+            });
           }
         };
 
