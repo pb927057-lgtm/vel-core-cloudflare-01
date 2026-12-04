@@ -265,7 +265,7 @@ export async function handleAccountRequest(
           ? store.listDevicesBySubscriptionUid(tokenCheck.uid)
           : Promise.resolve([]),
         store.hasAcceptedContract
-          ? store.hasAcceptedContract(tokenCheck.uid, '1.2')
+         ? store.hasAcceptedContract(tokenCheck.uid, OFFICIAL_CONTRACT_VERSION)
           : Promise.resolve(false)
       ]);
 
