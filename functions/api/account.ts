@@ -373,9 +373,9 @@ export async function handleAccountRequest(
         store.listDevicesBySubscriptionUid
           ? store.listDevicesBySubscriptionUid(tokenCheck.uid)
           : Promise.resolve([]),
-        store.hasAcceptedContract
-          ? store.hasAcceptedContract(tokenCheck.uid, '1.2')
-          : Promise.resolve(false)
+      store.hasAcceptedContract
+  ? store.hasAcceptedContract(tokenCheck.uid, OFFICIAL_CONTRACT_VERSION)
+  : Promise.resolve(false)
       ]);
       const evaluation = evaluateSubscriberAccess(outcome.subscriber, now);
 
