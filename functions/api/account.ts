@@ -1,4 +1,3 @@
-
 import {
   buildBloggerCorsHeaders,
   isOriginAllowedForBlogger
@@ -70,6 +69,20 @@ export interface AccountEndpointDeps {
   nowProvider?: () => Date;
 }
 
+function resolveValidAcceptanceDateIso(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.length > 0 && !Number.isNaN(Date.parse(trimmed))) {
+      return trimmed;
+    }
+    return null;
+  }
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString();
+  }
+  return null;
+}
+
 export async function defaultRecordContractAcceptance(
   uid: string,
   now: Date = new Date(),
@@ -88,15 +101,14 @@ export async function defaultRecordContractAcceptance(
 
   const txResult = await client.runTransaction(async (tx) => {
     const existing = await tx.getDocument<Record<string, any>>(docPath);
-
+    const existingFechaIso = resolveValidAcceptanceDateIso(existing?.fechaAceptacion);
     if (
       existing &&
       existing.uid === cleanUid &&
       existing.versionContrato === OFFICIAL_CONTRACT_VERSION &&
       existing.urlContrato === OFFICIAL_CONTRACT_URL &&
       existing.aceptado === true &&
-      typeof existing.fechaAceptacion === 'string' &&
-      existing.fechaAceptacion.trim().length > 0
+      existingFechaIso
     ) {
       return {
         alreadyExisted: true,
@@ -105,7 +117,7 @@ export async function defaultRecordContractAcceptance(
           versionContrato: OFFICIAL_CONTRACT_VERSION,
           urlContrato: OFFICIAL_CONTRACT_URL,
           aceptado: true,
-          fechaAceptacion: existing.fechaAceptacion
+          fechaAceptacion: existingFechaIso
         }
       };
     }
@@ -137,18 +149,16 @@ export async function defaultRecordContractAcceptance(
   });
 
   const verified = await client.getDocument<Record<string, any>>(docPath);
-
+  const verifiedFechaIso = resolveValidAcceptanceDateIso(verified?.fechaAceptacion);
   if (
     !verified ||
     verified.uid !== cleanUid ||
     verified.versionContrato !== OFFICIAL_CONTRACT_VERSION ||
     verified.urlContrato !== OFFICIAL_CONTRACT_URL ||
     verified.aceptado !== true ||
-    !verified.fechaAceptacion
+    !verifiedFechaIso
   ) {
-    throw new Error(
-      'No se pudo confirmar la persistencia de la aceptación contractual en Firestore.'
-    );
+    throw new Error('No se pudo confirmar la persistencia de la aceptación contractual en Firestore.');
   }
 
   return {
@@ -158,10 +168,7 @@ export async function defaultRecordContractAcceptance(
       versionContrato: OFFICIAL_CONTRACT_VERSION,
       urlContrato: OFFICIAL_CONTRACT_URL,
       aceptado: true,
-      fechaAceptacion:
-        typeof verified.fechaAceptacion === 'string'
-          ? verified.fechaAceptacion
-          : now.toISOString()
+      fechaAceptacion: verifiedFechaIso
     }
   };
 }
@@ -193,11 +200,7 @@ export async function handleAccountRequest(
     return emptyResponse(204, corsHeaders);
   }
 
-  if (
-    request.method !== 'GET' &&
-    request.method !== 'POST' &&
-    request.method !== 'DELETE'
-  ) {
+  if (request.method !== 'GET' && request.method !== 'POST' && request.method !== 'DELETE') {
     return jsonResponse(
       405,
       {
@@ -209,8 +212,7 @@ export async function handleAccountRequest(
   }
 
   const authHeader = request.headers.get('authorization') ?? undefined;
-  const verifyTokenFn =
-    deps.verifyToken || ((hdr?: string) => verifyUserTokenStrict(hdr, env));
+  const verifyTokenFn = deps.verifyToken || ((hdr?: string) => verifyUserTokenStrict(hdr, env));
   const tokenCheck = await verifyTokenFn(authHeader, env);
 
   if (!tokenCheck.authenticated) {
@@ -252,10 +254,8 @@ export async function handleAccountRequest(
   }
 
   const checkDbCreds = deps.hasDbCredentials || hasFirebaseAdminCredentials;
-
   if (!checkDbCreds(env)) {
     const pending = getFirebaseAdminPendingConfigResponse(env);
-
     return jsonResponse(
       503,
       {
@@ -272,15 +272,12 @@ export async function handleAccountRequest(
   const store = deps.getDeviceStore
     ? deps.getDeviceStore(env)
     : createFirestoreRestDeviceStore(createFirestoreRestClient(env));
-
   const now = deps.nowProvider ? deps.nowProvider() : new Date();
 
   try {
     if (request.method === 'GET') {
       const [subscriber, linkedDevices, contractAccepted] = await Promise.all([
-        store.getSubscriber
-          ? store.getSubscriber(tokenCheck.uid)
-          : Promise.resolve(null),
+        store.getSubscriber ? store.getSubscriber(tokenCheck.uid) : Promise.resolve(null),
         store.listDevicesBySubscriptionUid
           ? store.listDevicesBySubscriptionUid(tokenCheck.uid)
           : Promise.resolve([]),
@@ -290,7 +287,6 @@ export async function handleAccountRequest(
       ]);
 
       const evaluation = evaluateSubscriberAccess(subscriber, now);
-
       if (
         subscriber &&
         !evaluation.active &&
@@ -350,7 +346,6 @@ export async function handleAccountRequest(
     }
 
     const parsed = await parseJsonBody(request);
-
     if (!parsed.ok) {
       return jsonResponse(
         400,
@@ -364,9 +359,7 @@ export async function handleAccountRequest(
 
     const body = parsed.data || {};
     const action =
-      request.method === 'DELETE'
-        ? 'deactivate'
-        : String(body.action || 'register').trim();
+      request.method === 'DELETE' ? 'deactivate' : String(body.action || 'register').trim();
 
     if (action === 'register') {
       const outcome = await ensureSubscriberAccountAtomic(
@@ -401,7 +394,6 @@ export async function handleAccountRequest(
           ? store.hasAcceptedContract(tokenCheck.uid, OFFICIAL_CONTRACT_VERSION)
           : Promise.resolve(false)
       ]);
-
       const evaluation = evaluateSubscriberAccess(outcome.subscriber, now);
 
       return jsonResponse(
@@ -444,25 +436,77 @@ export async function handleAccountRequest(
           {
             success: false,
             code: 'CONTRACT_ACCEPTANCE_REQUIRED',
-            error:
-              'Debes aceptar expresamente los Términos y Condiciones de VEL para registrar la aceptación.'
+            error: 'Debes aceptar expresamente los Términos y Condiciones de VEL para registrar la aceptación.'
           },
           corsHeaders
         );
       }
 
+      const rawVersion = body.versionContrato ?? body.contractVersion ?? body.version;
+      if (rawVersion !== undefined && rawVersion !== null && String(rawVersion).trim() !== '') {
+        if (String(rawVersion).trim() !== OFFICIAL_CONTRACT_VERSION) {
+          return jsonResponse(
+            400,
+            {
+              success: false,
+              code: 'CONTRACT_VERSION_MISMATCH',
+              officialVersion: OFFICIAL_CONTRACT_VERSION,
+              error: `La versión de contrato indicada no corresponde a la versión oficial vigente (${OFFICIAL_CONTRACT_VERSION}).`
+            },
+            {
+              ...corsHeaders,
+              'Cache-Control': 'no-store'
+            }
+          );
+        }
+      }
+
+      const rawUrl = body.urlContrato ?? body.contractUrl;
+      if (rawUrl !== undefined && rawUrl !== null && String(rawUrl).trim() !== '') {
+        if (String(rawUrl).trim() !== OFFICIAL_CONTRACT_URL) {
+          return jsonResponse(
+            400,
+            {
+              success: false,
+              code: 'CONTRACT_URL_MISMATCH',
+              officialUrl: OFFICIAL_CONTRACT_URL,
+              error: 'La URL de contrato indicada no corresponde al contrato oficial vigente de VEL.'
+            },
+            {
+              ...corsHeaders,
+              'Cache-Control': 'no-store'
+            }
+          );
+        }
+      }
+
+      if (body.uid !== undefined && body.uid !== null && String(body.uid).trim() !== '') {
+        if (String(body.uid).trim() !== tokenCheck.uid) {
+          return jsonResponse(
+            403,
+            {
+              success: false,
+              code: 'UID_MISMATCH',
+              error: 'El UID enviado no coincide con la sesión autenticada de Firebase.'
+            },
+            {
+              ...corsHeaders,
+              'Cache-Control': 'no-store'
+            }
+          );
+        }
+      }
+
       const existingSub = store.getSubscriber
         ? await store.getSubscriber(tokenCheck.uid)
         : null;
-
       if (existingSub?.estado === 'cancelado' && existingSub?.bajaSolicitadaEl) {
         return jsonResponse(
           403,
           {
             success: false,
             code: 'ACCOUNT_DEACTIVATED',
-            error:
-              'Esta cuenta fue dada de baja previamente y no puede registrar nuevas aceptaciones.'
+            error: 'Esta cuenta fue dada de baja previamente y no puede registrar nuevas aceptaciones.'
           },
           corsHeaders
         );
@@ -471,8 +515,30 @@ export async function handleAccountRequest(
       const recordContractFn =
         deps.recordContractAcceptance ||
         ((uid: string, ts: Date) => defaultRecordContractAcceptance(uid, ts, env));
-
       const contractResult = await recordContractFn(tokenCheck.uid, now, env);
+      const acceptance = contractResult?.acceptance;
+
+      if (
+        !acceptance ||
+        acceptance.uid !== tokenCheck.uid ||
+        acceptance.versionContrato !== OFFICIAL_CONTRACT_VERSION ||
+        acceptance.urlContrato !== OFFICIAL_CONTRACT_URL ||
+        acceptance.aceptado !== true ||
+        !resolveValidAcceptanceDateIso(acceptance.fechaAceptacion)
+      ) {
+        return jsonResponse(
+          500,
+          {
+            success: false,
+            code: 'CONTRACT_PERSISTENCE_UNCONFIRMED',
+            error: 'No se pudo confirmar la persistencia válida de la aceptación del contrato.'
+          },
+          {
+            ...corsHeaders,
+            'Cache-Control': 'no-store'
+          }
+        );
+      }
 
       return jsonResponse(
         contractResult.alreadyExisted ? 200 : 201,
@@ -480,7 +546,13 @@ export async function handleAccountRequest(
           success: true,
           accepted: true,
           alreadyExisted: contractResult.alreadyExisted,
-          acceptance: contractResult.acceptance
+          acceptance: {
+            uid: acceptance.uid,
+            versionContrato: OFFICIAL_CONTRACT_VERSION,
+            urlContrato: OFFICIAL_CONTRACT_URL,
+            aceptado: true,
+            fechaAceptacion: acceptance.fechaAceptacion
+          }
         },
         {
           ...corsHeaders,
@@ -514,13 +586,10 @@ export async function handleAccountRequest(
         : null;
 
       let mpSubscriptionCancelled = false;
-
       if (existingSub?.mpPreapprovalId) {
         const cancelMpFn =
           deps.cancelMpPreapproval || ((id: string) => cancelPreapproval(id, env));
-
         const mpRes = await cancelMpFn(existingSub.mpPreapprovalId, env);
-
         if (!mpRes.success) {
           return jsonResponse(
             502,
@@ -534,14 +603,10 @@ export async function handleAccountRequest(
             corsHeaders
           );
         }
-
         mpSubscriptionCancelled = true;
       }
 
-      const reason = String(
-        body.reason || 'Baja de cuenta solicitada por el titular'
-      ).trim();
-
+      const reason = String(body.reason || 'Baja de cuenta solicitada por el titular').trim();
       const deactivation = await deactivateAccountAndDevicesAtomic(
         store,
         tokenCheck.uid,
@@ -563,7 +628,6 @@ export async function handleAccountRequest(
 
       const deleteAuthFn =
         deps.deleteAuthUser || ((uid: string) => deleteFirebaseAuthUser(env, uid));
-
       const authDel = await deleteAuthFn(tokenCheck.uid, env);
 
       return jsonResponse(
@@ -606,8 +670,6 @@ export async function handleAccountRequest(
   }
 }
 
-export const onRequest = async (
-  context: CloudflarePagesContext
-): Promise<Response> => {
+export const onRequest = async (context: CloudflarePagesContext): Promise<Response> => {
   return handleAccountRequest(context);
 };
