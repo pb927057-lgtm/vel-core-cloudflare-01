@@ -7,6 +7,7 @@ import {
   verifyUserTokenStrict
 } from '../cloudflare/shared/firebaseRest';
 import {
+  ConsumedSubscriptionPassRecord,
   createFirestoreRestDeviceStore,
   DeviceTransactionStore
 } from '../cloudflare/shared/deviceAuthService';
@@ -16,14 +17,16 @@ import {
   createSubscriptionPass,
   verifySubscriptionPass
 } from '../cloudflare/shared/subscriptionAccess';
-import type {
-  AuthorizationRecord,
-  CloudflareEnv,
-  DeviceLinkRecord,
-  DeviceRecord,
-  PagoProcesadoRecord,
-  PricingConfig,
-  SuscriptorAdminRecord
+import {
+  OFFICIAL_CONTRACT_URL,
+  OFFICIAL_CONTRACT_VERSION,
+  type AuthorizationRecord,
+  type CloudflareEnv,
+  type DeviceLinkRecord,
+  type DeviceRecord,
+  type PagoProcesadoRecord,
+  type PricingConfig,
+  type SuscriptorAdminRecord
 } from '../cloudflare/shared/types';
 import {
   bytesToBase64,
@@ -43,13 +46,19 @@ import { handleRevokeDevice } from '../functions/api/revoke-device';
 import { handleVerifyDeviceToken } from '../functions/api/verify-device-token';
 import { handleGetPricing } from '../functions/api/get-pricing';
 import { handleAdminPricing } from '../functions/api/admin-pricing';
-import { handleCreatePreference } from '../functions/api/create-preference';
+import {
+  defaultHasAcceptedContract,
+  handleCreatePreference
+} from '../functions/api/create-preference';
 import { handlePaymentWebhook } from '../functions/api/payment-webhook';
 import { handleCreateSubscription } from '../functions/api/create-subscription';
 import { handleLegacyPreapprovalWebhook } from '../functions/api/mercadopago-webhook';
 import { handleCancelSubscription } from '../functions/api/cancel-subscription';
 import { handleDownloadPackage } from '../functions/api/download-package';
-import { handleAccountRequest } from '../functions/api/account';
+import {
+  defaultRecordContractAcceptance,
+  handleAccountRequest
+} from '../functions/api/account';
 
 let passed = 0;
 let total = 0;
@@ -71,6 +80,7 @@ function createMemoryDeviceStore(initialSub?: SuscriptorAdminRecord): DeviceTran
   const links = new Map<string, DeviceLinkRecord>();
   const auths = new Map<string, AuthorizationRecord>();
   const subs = new Map<string, SuscriptorAdminRecord>();
+  const consumedPasses = new Map<string, ConsumedSubscriptionPassRecord>();
   if (initialSub) subs.set(initialSub.uid, { ...initialSub });
 
   return {
@@ -108,6 +118,13 @@ function createMemoryDeviceStore(initialSub?: SuscriptorAdminRecord): DeviceTran
         updateAuthorization(authId, patch) {
           const cur = auths.get(authId);
           if (cur) auths.set(authId, { ...cur, ...patch });
+        },
+        async getConsumedSubscriptionPass(passId) {
+          const p = consumedPasses.get(passId);
+          return p ? { ...p } : null;
+        },
+        createConsumedSubscriptionPass(record) {
+          consumedPasses.set(record.passId, { ...record });
         },
         async getSubscriberInTx(uid) {
           const s = subs.get(uid);
@@ -444,7 +461,12 @@ async function main() {
   await runCheck('5. /api/register-device, /api/device-session, /api/pairing-confirm, /api/verify-device-token, /api/revoke-device', async () => {
     const env: CloudflareEnv = { VEL_ACTIVATION_SECRET: 'cf_vel_activation_secret_01' };
     const now = new Date('2026-11-24T12:00:00.000Z');
-    const subPass = await createSubscriptionPass('USR_OWNER_1', now, undefined, undefined, env);
+    const subPassCore = await createSubscriptionPass('USR_OWNER_1', now, undefined, undefined, env, {
+      deviceId: 'VEL-CORE-AABBCCDDEEFF'
+    });
+    const subPassMov = await createSubscriptionPass('USR_OWNER_1', now, undefined, undefined, env, {
+      deviceId: 'VEL-MOV-112233445566'
+    });
     const store = createMemoryDeviceStore({
       uid: 'USR_OWNER_1',
       email: 'owner@vel.test',
@@ -468,7 +490,7 @@ async function main() {
             publicKeySpkiBase64: coreKeys.spkiBase64,
             signingPublicKeySpkiBase64: coreKeys.signingSpkiBase64,
             fingerprint: coreKeys.fingerprint,
-            subscriptionPass: subPass
+            subscriptionPass: subPassCore
           })
         }),
         env
@@ -508,7 +530,7 @@ async function main() {
     );
     assert.equal(dupCore.status, 409);
 
-    // Registro TERMINAL
+    // Registro TERMINAL con su propio pase único de la misma cuenta
     const regMov = await handleRegisterDevice(
       {
         request: new Request('https://proyecto-vel.pages.dev/api/register-device', {
@@ -519,7 +541,8 @@ async function main() {
             role: 'TERMINAL',
             publicKeySpkiBase64: movKeys.spkiBase64,
             signingPublicKeySpkiBase64: movKeys.signingSpkiBase64,
-            fingerprint: movKeys.fingerprint
+            fingerprint: movKeys.fingerprint,
+            subscriptionPass: subPassMov
           })
         }),
         env
@@ -532,6 +555,7 @@ async function main() {
       }
     );
     assert.equal(regMov.status, 201);
+    assert.equal((await regMov.json()).device.subscriptionUid, 'USR_OWNER_1');
 
     // Emparejamiento atómico con SAS verificado
     const pairRes = await handlePairingConfirm(
@@ -706,13 +730,75 @@ async function main() {
     };
 
     const badOrigin = await handleCreatePreference({
-      request: new Request('https://proyecto-vel.pages.dev/api/create-preference', {
+      request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/create-preference', {
         method: 'POST',
         headers: { Origin: 'https://sitio-no-autorizado.com' }
       }),
       env
     });
     assert.equal(badOrigin.status, 403);
+    assert.equal(badOrigin.headers.get('access-control-allow-origin'), null);
+
+    // Preflight OPTIONS desde Blogger hacia el Worker de Cloudflare
+    const bloggerPreflight = await handleCreatePreference({
+      request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/create-preference', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://proyecto-vel.blogspot.com' }
+      }),
+      env: { ...env, BLOGGER_ORIGIN: '*' }
+    });
+    assert.equal(bloggerPreflight.status, 204);
+    assert.equal(
+      bloggerPreflight.headers.get('access-control-allow-origin'),
+      'https://proyecto-vel.blogspot.com'
+    );
+
+    // Preflight OPTIONS desde la PWA en Cloudflare Workers
+    const pwaPreflight = await handleCreatePreference({
+      request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/create-preference', {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://vel-core-cloudflare-01.pb927057.workers.dev' }
+      }),
+      env
+    });
+    assert.equal(pwaPreflight.status, 204);
+    assert.equal(
+      pwaPreflight.headers.get('access-control-allow-origin'),
+      'https://vel-core-cloudflare-01.pb927057.workers.dev'
+    );
+
+    const blockedNoContract = await handleCreatePreference(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/create-preference', {
+          method: 'POST',
+          headers: {
+            Origin: 'https://proyecto-vel.blogspot.com',
+            Authorization: 'Bearer tok',
+            'Content-Type': 'application/json'
+          },
+          body: '{}'
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_MP_1',
+          email: 'cliente@vel.test',
+          claims: {}
+        }),
+        getPricing: async () => ({
+          monto: 4500,
+          moneda: 'ARS',
+          periodicidad: 'mensual',
+          actualizadoEl: '2026-11-24T00:00:00.000Z'
+        }),
+        getSubscriber: async () => null,
+        hasAcceptedContract: async () => false
+      }
+    );
+    assert.equal(blockedNoContract.status, 403);
+    assert.equal((await blockedNoContract.json()).code, 'CONTRACT_NOT_ACCEPTED');
 
     const okPref = await handleCreatePreference(
       {
@@ -741,6 +827,7 @@ async function main() {
           actualizadoEl: '2026-11-24T00:00:00.000Z'
         }),
         getSubscriber: async () => null,
+        hasAcceptedContract: async () => true,
         createPreference: async (params) => {
           capturedNotificationUrl = params.notificationUrl;
           capturedSuccessUrl = params.backUrls.success;
@@ -755,6 +842,7 @@ async function main() {
 
     assert.equal(okPref.status, 200);
     assert.equal(okPref.headers.get('access-control-allow-origin'), 'https://proyecto-vel.blogspot.com');
+    assert.notEqual(okPref.headers.get('access-control-allow-origin'), '*');
     assert.equal(capturedNotificationUrl, 'https://proyecto-vel.pages.dev/api/payment-webhook?source_news=webhooks');
     assert.ok(!capturedNotificationUrl.includes('netlify'));
     assert.ok(capturedSuccessUrl.includes('vel_pass='));
@@ -1072,6 +1160,353 @@ async function main() {
     assert.equal(bajaBody.accountDeactivated, true);
     assert.deepEqual(bajaBody.revokedDeviceIds, ['VEL-CORE-AABBCCDDEEFF']);
     assert.equal(bajaBody.authAccountDeleted, true);
+  });
+
+  await runCheck('11. Contrato 1.2 end-to-end (/api/account accept_contract, hasAcceptedContract estricto, recarga y bloqueo de pago)', async () => {
+    clearOAuthTokenCacheForTests();
+    const docFieldsStore = new Map<string, Record<string, any>>();
+    let failFirestoreWrites = false;
+
+    const fsEnv: CloudflareEnv = {
+      FIREBASE_PROJECT_ID: 'proyecto-vel',
+      FIREBASE_SERVICE_ACCOUNT: JSON.stringify({
+        type: 'service_account',
+        project_id: 'proyecto-vel',
+        client_email: 'firebase-adminsdk-vel@proyecto-vel.iam.gserviceaccount.com',
+        private_key: servicePem
+      }),
+      APP_BASE_URL: 'https://vel-core-cloudflare-01.pb927057.workers.dev',
+      VEL_ACTIVATION_SECRET: 'vel_contract_e2e_secret_01'
+    };
+
+    const docPrefix = 'projects/proyecto-vel/databases/(default)/documents/';
+    const originalFetch = globalThis.fetch;
+
+    const extractRelPath = (urlStr: string): string => {
+      const noQuery = urlStr.split('?')[0];
+      const idx = noQuery.indexOf('/documents/');
+      return idx >= 0 ? decodeURIComponent(noQuery.slice(idx + '/documents/'.length)) : '';
+    };
+
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method || 'GET').toUpperCase();
+
+        if (url === 'https://oauth2.googleapis.com/token') {
+          return new Response(
+            JSON.stringify({ access_token: 'mock-oauth-contract-tok', expires_in: 3600 }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        if (failFirestoreWrites && url.includes('firestore.googleapis.com')) {
+          return new Response(
+            JSON.stringify({ error: { code: 503, message: 'Firestore unavailable simulated' } }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        if (url.endsWith(':beginTransaction')) {
+          return new Response(JSON.stringify({ transaction: 'tx_contract_1' }), { status: 200 });
+        }
+
+        if (url.endsWith(':rollback')) {
+          return new Response(JSON.stringify({}), { status: 200 });
+        }
+
+        if (url.endsWith(':runQuery')) {
+          return new Response(JSON.stringify([]), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+
+        if (url.endsWith(':commit')) {
+          const parsedBody = JSON.parse(String(init?.body || '{}'));
+          for (const write of parsedBody.writes || []) {
+            const update = write.update;
+            if (update && update.name) {
+              const rel = String(update.name).slice(docPrefix.length);
+              docFieldsStore.set(rel, update.fields || {});
+            }
+          }
+          return new Response(JSON.stringify({ writeResults: [] }), { status: 200 });
+        }
+
+        if (url.includes('/documents/') && method === 'GET') {
+          const rel = extractRelPath(url);
+          const fields = docFieldsStore.get(rel);
+          if (!fields) {
+            return new Response(JSON.stringify({ error: { code: 404, message: 'NOT_FOUND' } }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json' }
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              name: `${docPrefix}${rel}`,
+              fields
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        throw new Error(`Fetch inesperado en Check 11: ${method} ${url}`);
+      }) as typeof fetch;
+
+      const restClient = new FirestoreRestClient({
+        projectId: 'proyecto-vel',
+        clientEmail: 'firebase-adminsdk-vel@proyecto-vel.iam.gserviceaccount.com',
+        privateKey: servicePem
+      });
+      const deviceStore = createFirestoreRestDeviceStore(restClient);
+
+      const authHeaders = {
+        Origin: 'https://proyecto-vel.blogspot.com',
+        Authorization: 'Bearer contract-user-tok',
+        'Content-Type': 'application/json'
+      };
+      const verifyUser = async () => ({
+        authenticated: true as const,
+        uid: 'USR_CONTRATO_12',
+        email: 'contrato@vel.test',
+        claims: { firebase: { sign_in_provider: 'emailLink' } }
+      });
+
+      // 1. Usuario sin aceptación no pasa contrato ni create-preference
+      assert.equal(await deviceStore.hasAcceptedContract!('USR_CONTRATO_12', '1.2'), false);
+      assert.equal(await defaultHasAcceptedContract('USR_CONTRATO_12', fsEnv), false);
+
+      const getBefore = await handleAccountRequest(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/account', {
+            method: 'GET',
+            headers: authHeaders
+          }),
+          env: fsEnv
+        },
+        { verifyToken: verifyUser, getDeviceStore: () => deviceStore }
+      );
+      assert.equal(getBefore.status, 200);
+      assert.equal((await getBefore.json()).account.contratoV12Aceptado, false);
+
+      const blockedPrefBefore = await handleCreatePreference(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/create-preference', {
+            method: 'POST',
+            headers: authHeaders,
+            body: '{}'
+          }),
+          env: fsEnv
+        },
+        {
+          verifyToken: verifyUser,
+          getPricing: async () => ({
+            monto: 500,
+            moneda: 'ARS',
+            periodicidad: 'mensual',
+            actualizadoEl: '2026-12-01T00:00:00.000Z'
+          }),
+          getSubscriber: async () => null
+        }
+      );
+      assert.equal(blockedPrefBefore.status, 403);
+      assert.equal((await blockedPrefBefore.json()).code, 'CONTRACT_NOT_ACCEPTED');
+
+      // 2. Versión distinta / URL distinta / UID manipulado son rechazados explícitamente
+      const wrongVerRes = await handleAccountRequest(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/account', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({
+              action: 'accept_contract',
+              accepted: true,
+              versionContrato: '1.0-draft'
+            })
+          }),
+          env: fsEnv
+        },
+        { verifyToken: verifyUser, getDeviceStore: () => deviceStore }
+      );
+      assert.equal(wrongVerRes.status, 400);
+      assert.equal((await wrongVerRes.json()).code, 'CONTRACT_VERSION_MISMATCH');
+
+      const wrongUrlRes = await handleAccountRequest(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/account', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({
+              action: 'accept_contract',
+              accepted: true,
+              urlContrato: 'https://proyecto-vel.blogspot.com/2026/11/terminos-y-condiciones-y-contrato-de-uso.html'
+            })
+          }),
+          env: fsEnv
+        },
+        { verifyToken: verifyUser, getDeviceStore: () => deviceStore }
+      );
+      assert.equal(wrongUrlRes.status, 400);
+      assert.equal((await wrongUrlRes.json()).code, 'CONTRACT_URL_MISMATCH');
+
+      const wrongUidRes = await handleAccountRequest(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/account', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({
+              action: 'accept_contract',
+              accepted: true,
+              uid: 'OTRO_USUARIO_MALICIOSO'
+            })
+          }),
+          env: fsEnv
+        },
+        { verifyToken: verifyUser, getDeviceStore: () => deviceStore }
+      );
+      assert.equal(wrongUidRes.status, 403);
+      assert.equal((await wrongUidRes.json()).code, 'UID_MISMATCH');
+
+      // 3. Documento inválido en Firestore (URL vieja o versión draft o sin fecha) NO es considerado válido
+      docFieldsStore.set('suscriptores/USR_CONTRATO_12/historial_contratos/1.2', {
+        uid: { stringValue: 'USR_CONTRATO_12' },
+        versionContrato: { stringValue: '1.2' },
+        urlContrato: { stringValue: 'https://proyecto-vel.blogspot.com/2026/11/terminos-y-condiciones-y-contrato-de-uso.html' },
+        aceptado: { booleanValue: true },
+        fechaAceptacion: { timestampValue: '2026-12-05T10:00:00.000Z' }
+      });
+      assert.equal(await deviceStore.hasAcceptedContract!('USR_CONTRATO_12', '1.2'), false);
+      assert.equal(await deviceStore.hasAcceptedContract!('USR_CONTRATO_12', '1.0-draft'), false);
+
+      docFieldsStore.clear();
+
+      // 4. Error de servidor / offline en Firestore falla cerrado sin avanzar
+      failFirestoreWrites = true;
+      const errServerRes = await handleAccountRequest(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/account', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ action: 'accept_contract', accepted: true })
+          }),
+          env: fsEnv
+        },
+        { verifyToken: verifyUser, getDeviceStore: () => deviceStore }
+      );
+      assert.equal(errServerRes.status, 500);
+      assert.equal(docFieldsStore.size, 0);
+      failFirestoreWrites = false;
+
+      // 5. Aceptación válida -> persiste en servidor vinculada al UID con versión 1.2 y URL oficial
+      const fixedNow = new Date('2026-12-05T12:00:00.000Z');
+      const acceptRes = await handleAccountRequest(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/account', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ action: 'accept_contract', accepted: true })
+          }),
+          env: fsEnv
+        },
+        {
+          verifyToken: verifyUser,
+          getDeviceStore: () => deviceStore,
+          nowProvider: () => fixedNow
+        }
+      );
+      assert.equal(acceptRes.status, 201);
+      const acceptBody = await acceptRes.json();
+      assert.equal(acceptBody.success, true);
+      assert.equal(acceptBody.accepted, true);
+      assert.equal(acceptBody.acceptance.uid, 'USR_CONTRATO_12');
+      assert.equal(acceptBody.acceptance.versionContrato, OFFICIAL_CONTRACT_VERSION);
+      assert.equal(acceptBody.acceptance.urlContrato, OFFICIAL_CONTRACT_URL);
+      assert.equal(acceptBody.acceptance.aceptado, true);
+      assert.equal(acceptBody.acceptance.fechaAceptacion, fixedNow.toISOString());
+
+      // 6. Recarga de página -> GET /api/account recupera estado desde el servidor
+      assert.equal(await deviceStore.hasAcceptedContract!('USR_CONTRATO_12', '1.2'), true);
+      assert.equal(await defaultHasAcceptedContract('USR_CONTRATO_12', fsEnv), true);
+
+      const getAfterReload = await handleAccountRequest(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/account', {
+            method: 'GET',
+            headers: authHeaders
+          }),
+          env: fsEnv
+        },
+        { verifyToken: verifyUser, getDeviceStore: () => deviceStore }
+      );
+      assert.equal(getAfterReload.status, 200);
+      assert.equal((await getAfterReload.json()).account.contratoV12Aceptado, true);
+
+      // Reenvío idempotente retorna 200 sin alterar fecha original
+      const reAcceptRes = await handleAccountRequest(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/account', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ action: 'accept_contract', accepted: true })
+          }),
+          env: fsEnv
+        },
+        {
+          verifyToken: verifyUser,
+          getDeviceStore: () => deviceStore,
+          nowProvider: () => new Date('2026-12-06T12:00:00.000Z')
+        }
+      );
+      assert.equal(reAcceptRes.status, 200);
+      const reAcceptBody = await reAcceptRes.json();
+      assert.equal(reAcceptBody.alreadyExisted, true);
+      assert.equal(reAcceptBody.acceptance.fechaAceptacion, fixedNow.toISOString());
+
+      // 7. Paso 4 habilitado tras aceptación real y sin activar servicio sin backend
+      const okPrefAfter = await handleCreatePreference(
+        {
+          request: new Request('https://vel-core-cloudflare-01.pb927057.workers.dev/api/create-preference', {
+            method: 'POST',
+            headers: authHeaders,
+            body: '{}'
+          }),
+          env: fsEnv
+        },
+        {
+          verifyToken: verifyUser,
+          getPricing: async () => ({
+            monto: 500,
+            moneda: 'ARS',
+            periodicidad: 'mensual',
+            actualizadoEl: '2026-12-01T00:00:00.000Z'
+          }),
+          getSubscriber: async () => null,
+          createPreference: async (params) => {
+            assert.equal(params.amount, 500);
+            assert.equal(params.externalReference, 'USR_CONTRATO_12');
+            return {
+              success: true,
+              data: {
+                id: 'PREF_CONTRACT_12',
+                init_point: 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=PREF_CONTRACT_12'
+              }
+            };
+          },
+          recordPreferenceIntent: async () => {}
+        }
+      );
+      assert.equal(okPrefAfter.status, 200);
+      assert.equal((await okPrefAfter.json()).preference_id, 'PREF_CONTRACT_12');
+      // Verificación directa de defaultRecordContractAcceptance
+      const directAcceptance = await defaultRecordContractAcceptance('USR_CONTRATO_12', fixedNow, fsEnv);
+      assert.equal(directAcceptance.alreadyExisted, true);
+      assert.equal(directAcceptance.acceptance.versionContrato, '1.2');
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearOAuthTokenCacheForTests();
+    }
   });
 
   console.log(`\n====================================================`);
