@@ -7,21 +7,28 @@ import {
   Timestamp
 } from 'firebase/firestore';
 import { app } from './firebase';
+import {
+  OFFICIAL_CONTRACT_URL,
+  OFFICIAL_CONTRACT_VERSION,
+  type CommercialModality,
+  type SubscriberStatus
+} from '../../cloudflare/shared/types';
 
 export const db = getFirestore(app);
 
 export interface SuscriptorDocument {
   uid: string;
   email: string;
-  estado: 'pendiente_pago' | 'activo' | 'en_gracia' | 'suspendido' | 'vencido' | 'cancelado';
+  estado: SubscriberStatus;
   plan: string | null;
   fechaAlta: Timestamp | any;
   venceEl: string | null;
-  // Campos comerciales Mercado Pago y Período de Gracia
-  modalidadComercial?: 'manual_30d' | 'preapproval' | null;
+  // Campos comerciales Mercado Pago, ciclo de vida y Período de Gracia
+  modalidadComercial?: CommercialModality | null;
   mpPreapprovalId?: string | null;
   mpPreferenceId?: string | null;
   mpExternalReference?: string | null;
+  mpPayerId?: string | null;
   ultimoPagoId?: string | null;
   ultimaTarifaConsultada?: number | null;
   ultimaSolicitudPagoEl?: string | null;
@@ -31,8 +38,11 @@ export interface SuscriptorDocument {
   precioContratado?: number | null;
   moneda?: string | null;
   canceladoEl?: string | null;
+  bajaSolicitadaEl?: string | null;
+  altaCompletadaEl?: string | null;
   ultimoReembolsoEl?: string | null;
   ultimoMotivoReversion?: string | null;
+  ultimaActualizacion?: string;
 }
 
 export interface AceptacionContratoDocument {
@@ -151,8 +161,8 @@ export async function ensureSubscriberDocument(uid: string, email: string): Prom
 /**
  * Constantes oficiales del contrato de VEL.
  */
-export const OFFICIAL_CONTRACT_URL = 'https://proyecto-vel.blogspot.com/2026/11/terminos-y-condiciones-y-contrato-de-uso.html';
-export const CURRENT_CONTRACT_VERSION = '1.2';
+export { OFFICIAL_CONTRACT_URL, OFFICIAL_CONTRACT_VERSION };
+export const CURRENT_CONTRACT_VERSION = OFFICIAL_CONTRACT_VERSION;
 
 /**
  * Identifica si la versión actual es un borrador previo no apto para contratación comercial definitiva.
@@ -161,36 +171,74 @@ export function isDraftContractVersion(version: string = CURRENT_CONTRACT_VERSIO
   return version.toLowerCase().includes('draft') || version.toLowerCase().includes('borrador');
 }
 
+function hasValidAcceptanceTimestamp(value: unknown): boolean {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 && !Number.isNaN(Date.parse(trimmed));
+  }
+  if (value instanceof Date) {
+    return !Number.isNaN(value.getTime());
+  }
+  if (value && typeof value === 'object') {
+    const ts = value as { toDate?: () => Date; seconds?: unknown; _seconds?: unknown };
+    if (typeof ts.toDate === 'function') {
+      const d = ts.toDate();
+      return d instanceof Date && !Number.isNaN(d.getTime());
+    }
+    if (typeof ts.seconds === 'number' || typeof ts._seconds === 'number') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isValidOfficialAcceptanceDoc(
+  data: any,
+  uid: string
+): data is AceptacionContratoDocument {
+  return Boolean(
+    data &&
+      data.uid === uid &&
+      data.versionContrato === OFFICIAL_CONTRACT_VERSION &&
+      data.urlContrato === OFFICIAL_CONTRACT_URL &&
+      data.aceptado === true &&
+      hasValidAcceptanceTimestamp(data.fechaAceptacion)
+  );
+}
+
 /**
  * Consulta el registro de aceptación del contrato para una versión específica (por defecto la versión vigente).
- * 1. Primero busca en la subcolección de historial 'suscriptores/{uid}/historial_contratos/{versionContrato}'
- *    para permitir conservar todas las versiones firmadas a lo largo del tiempo.
- * 2. Si no existe, consulta como compatibilidad directa 'aceptaciones_contrato/{uid}'.
- * 3. Valida estrictamente que el documento encontrado corresponda a la versión requerida.
+ * 1. Valida estrictamente que la versión solicitada coincida con la versión oficial vigente (1.2).
+ * 2. Primero busca en la subcolección de historial 'suscriptores/{uid}/historial_contratos/{versionContrato}'.
+ * 3. Si no existe, consulta como compatibilidad directa 'aceptaciones_contrato/{uid}'.
+ * 4. Exige coincidencia de UID, versión 1.2, URL oficial, aceptado === true y fechaAceptacion válida.
  */
 export async function getContractAcceptance(
   uid: string,
   targetVersion: string = CURRENT_CONTRACT_VERSION
 ): Promise<AceptacionContratoDocument | null> {
-  if (!uid) return null;
+  const cleanUid = String(uid || '').trim();
+  const cleanVersion = String(targetVersion || '').trim();
+  if (!cleanUid || cleanVersion !== OFFICIAL_CONTRACT_VERSION || isDraftContractVersion(cleanVersion)) {
+    return null;
+  }
 
   // 1. Consulta en subcolección inmutable de historial
-  const historyRef = doc(db, 'suscriptores', uid, 'historial_contratos', targetVersion);
+  const historyRef = doc(db, 'suscriptores', cleanUid, 'historial_contratos', OFFICIAL_CONTRACT_VERSION);
   const historySnap = await getDoc(historyRef);
   if (historySnap.exists()) {
     const data = historySnap.data() as AceptacionContratoDocument;
-    if (data.versionContrato === targetVersion && data.aceptado === true) {
+    if (isValidOfficialAcceptanceDoc(data, cleanUid)) {
       return data;
     }
   }
 
   // 2. Consulta en la colección raíz de aceptación
-  const legacyRef = doc(db, 'aceptaciones_contrato', uid);
+  const legacyRef = doc(db, 'aceptaciones_contrato', cleanUid);
   const legacySnap = await getDoc(legacyRef);
   if (legacySnap.exists()) {
     const data = legacySnap.data() as AceptacionContratoDocument;
-    // Comprobación estricta de versión vigente: una versión draft nunca se equipara a final
-    if (data.versionContrato === targetVersion && data.aceptado === true) {
+    if (isValidOfficialAcceptanceDoc(data, cleanUid)) {
       return data;
     }
   }
@@ -271,6 +319,34 @@ export async function recordContractAcceptance(
   urlContrato: string = OFFICIAL_CONTRACT_URL,
   userEmail?: string | null
 ): Promise<AceptacionResult & { dateNotRecovered?: boolean }> {
+  const cleanUid = String(uid || '').trim();
+  const cleanVersion = String(versionContrato || '').trim();
+  const cleanUrl = String(urlContrato || '').trim();
+
+  if (!cleanUid) {
+    return {
+      success: false,
+      doc: null,
+      error: 'UID de usuario autenticado requerido para registrar la aceptación del contrato.'
+    };
+  }
+
+  if (cleanVersion !== OFFICIAL_CONTRACT_VERSION || isDraftContractVersion(cleanVersion)) {
+    return {
+      success: false,
+      doc: null,
+      error: `Versión contractual inválida (${cleanVersion || 'vacía'}). Solo se admite la versión oficial ${OFFICIAL_CONTRACT_VERSION}.`
+    };
+  }
+
+  if (cleanUrl !== OFFICIAL_CONTRACT_URL) {
+    return {
+      success: false,
+      doc: null,
+      error: 'La URL del contrato no coincide con el contrato oficial vigente de VEL.'
+    };
+  }
+
   // 1. Protección de cuenta técnica
   if (isTechnicalAccount(uid, userEmail)) {
     return {
@@ -280,19 +356,14 @@ export async function recordContractAcceptance(
     };
   }
 
-  const historyRef = doc(db, 'suscriptores', uid, 'historial_contratos', versionContrato);
+  const historyRef = doc(db, 'suscriptores', cleanUid, 'historial_contratos', OFFICIAL_CONTRACT_VERSION);
 
   try {
     // 2. Comprobación directa y exclusiva en el historial principal
     const existingSnap = await getDoc(historyRef);
     if (existingSnap.exists()) {
       const existingData = existingSnap.data() as AceptacionContratoDocument;
-      if (
-        existingData.uid === uid &&
-        existingData.versionContrato === versionContrato &&
-        existingData.urlContrato === urlContrato &&
-        existingData.aceptado === true
-      ) {
+      if (isValidOfficialAcceptanceDoc(existingData, cleanUid)) {
         return {
           success: true,
           doc: existingData
@@ -302,9 +373,9 @@ export async function recordContractAcceptance(
 
     // 3. Payload estricto con timestamp de servidor
     const payloadParaGuardar = {
-      uid,
-      versionContrato,
-      urlContrato,
+      uid: cleanUid,
+      versionContrato: OFFICIAL_CONTRACT_VERSION,
+      urlContrato: OFFICIAL_CONTRACT_URL,
       aceptado: true,
       fechaAceptacion: serverTimestamp()
     };
@@ -314,7 +385,7 @@ export async function recordContractAcceptance(
 
     // 5. Destino Secundario: Documento de compatibilidad en la raíz (aislado)
     try {
-      const legacyRef = doc(db, 'aceptaciones_contrato', uid);
+      const legacyRef = doc(db, 'aceptaciones_contrato', cleanUid);
       await setDoc(legacyRef, payloadParaGuardar);
     } catch {
       // Si el documento raíz ya existía con otra versión y las reglas bloquean update,
@@ -337,9 +408,9 @@ export async function recordContractAcceptance(
       return {
         success: true,
         doc: {
-          uid,
-          versionContrato,
-          urlContrato,
+          uid: cleanUid,
+          versionContrato: OFFICIAL_CONTRACT_VERSION,
+          urlContrato: OFFICIAL_CONTRACT_URL,
           aceptado: true,
           fechaAceptacion: null
         },
@@ -351,9 +422,9 @@ export async function recordContractAcceptance(
     return {
       success: true,
       doc: {
-        uid,
-        versionContrato,
-        urlContrato,
+        uid: cleanUid,
+        versionContrato: OFFICIAL_CONTRACT_VERSION,
+        urlContrato: OFFICIAL_CONTRACT_URL,
         aceptado: true,
         fechaAceptacion: null
       },
@@ -371,12 +442,7 @@ export async function recordContractAcceptance(
         if (verifySnap.exists()) {
           const verifyData = verifySnap.data() as AceptacionContratoDocument;
           // Solo devolver éxito si verifica coincidencia exacta en todos los parámetros requeridos
-          if (
-            verifyData.uid === uid &&
-            verifyData.versionContrato === versionContrato &&
-            verifyData.urlContrato === urlContrato &&
-            verifyData.aceptado === true
-          ) {
+          if (isValidOfficialAcceptanceDoc(verifyData, cleanUid)) {
             return {
               success: true,
               doc: verifyData
