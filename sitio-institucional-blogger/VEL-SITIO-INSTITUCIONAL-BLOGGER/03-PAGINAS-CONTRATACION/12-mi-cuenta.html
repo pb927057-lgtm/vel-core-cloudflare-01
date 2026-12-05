@@ -1,0 +1,83 @@
+<article class="vel-page" data-vel-flow="mi-cuenta">
+  <span class="vel-area-badge">Área B · Mi cuenta</span>
+  <h1>Mi cuenta</h1>
+  <p class="vel-page-subtitle"><strong>Consulta de sesión única (Email Link), estado real del suscriptor en la base de datos, dispositivos vinculados, acceso a VEL y baja de cuenta.</strong></p>
+
+  <section class="vel-panel">
+    <h2>Estado actual de la cuenta y suscripción</h2>
+    <div class="vel-kv-list">
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Firebase (proyecto-vel)</span>
+        <span class="vel-kv-value" id="vel-firebase-estado">Verificando...</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Estado de sesión</span>
+        <span class="vel-kv-value" id="vel-auth-status">Sesión no iniciada</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Estado en suscriptores/{uid}</span>
+        <span class="vel-kv-value" id="vel-sub-status">Sin sesión</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Modalidad y vencimiento</span>
+        <span class="vel-kv-value"><span data-vel-price>Consultando...</span> · <span id="vel-acc-renewal">—</span></span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Dispositivos vinculados</span>
+        <span class="vel-kv-value" id="vel-acc-devices">Sin sesión</span>
+      </div>
+    </div>
+
+    <p id="vel-flow-alert" class="vel-alert" style="display:none;"></p>
+
+    <div id="vel-account-login-box" style="margin-top:16px;">
+      <h3>Iniciar sesión sin contraseña (Email Link)</h3>
+      <form id="vel-account-login-form" class="vel-form">
+        <div class="vel-field">
+          <label class="vel-label" for="vel-acc-email">Correo electrónico</label>
+          <input class="vel-input" id="vel-acc-email" type="email" required autocomplete="email" placeholder="nombre@correo.com" />
+        </div>
+        <div class="vel-page-actions">
+          <button id="vel-acc-login-submit" type="submit" class="vel-button vel-primary">Enviar enlace de acceso</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="vel-account-actions" class="vel-page-actions" style="display:none;">
+      <a id="vel-account-access-btn" class="vel-button vel-primary" href="https://vel-core-cloudflare-01.pb927057.workers.dev/" rel="noopener noreferrer" style="display:none;">Descargar / Abrir VEL</a>
+      <button id="vel-cancel-sub-btn" type="button" class="vel-button vel-secondary">Dar de baja mi cuenta</button>
+      <button id="vel-account-logout-btn" type="button" class="vel-button vel-secondary">Cerrar sesión</button>
+    </div>
+
+    <div id="vel-acc-baja-box" class="vel-panel" style="display:none;margin-top:14px;">
+      <h3>Confirmar baja definitiva de la cuenta VEL</h3>
+      <p>Al confirmar la baja, el servidor revocará tus dispositivos vinculados y deshabilitará el acceso comercial. Las copias almacenadas localmente en tu dispositivo <strong>VEL CORE</strong> permanecerán intactas.</p>
+      <div class="vel-form">
+        <div class="vel-field">
+          <label class="vel-label" for="vel-acc-baja-input">Escribí exactamente <strong>ELIMINAR CUENTA</strong> para confirmar</label>
+          <input class="vel-input" id="vel-acc-baja-input" type="text" autocomplete="off" placeholder="ELIMINAR CUENTA" />
+        </div>
+        <div class="vel-page-actions">
+          <button id="vel-acc-baja-confirm" type="button" class="vel-button vel-primary">Confirmar baja definitiva</button>
+          <button id="vel-acc-baja-cancel" type="button" class="vel-button vel-secondary">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="vel-panel">
+    <h2>Gestión segura de la cuenta</h2>
+    <ul>
+      <li><strong>Consulta en servidor:</strong> el estado comercial y la habilitación de descarga se obtienen desde Cloudflare Workers sobre <code>suscriptores/{uid}</code>.</li>
+      <li><strong>Sin débitos automáticos:</strong> la modalidad <code>manual_30d</code> no realiza cobros automáticos al vencer el período.</li>
+      <li><strong>Protección de datos:</strong> no almacenamos datos bancarios ni información privada de tu bóveda local.</li>
+    </ul>
+  </section>
+
+  <div class="vel-page-actions">
+    <a class="vel-back" href="/p/contratar-vel.html">Ir a Contratar VEL</a>
+    <a class="vel-button vel-secondary" href="/p/suscripciones-y-pagos.html">Suscripciones y pagos</a>
+    <a class="vel-button vel-secondary" href="/p/descarga-vel.html">Paso 5: Descargar VEL</a>
+    <a class="vel-button vel-secondary" href="/">Volver a VEL</a>
+  </div>
+</article>

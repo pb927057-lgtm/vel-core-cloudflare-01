@@ -1,0 +1,76 @@
+<article class="vel-page" data-vel-flow="paso-4">
+  <span class="vel-area-badge">Área B · Paso 4 de 5</span>
+  <h1>Pago mediante Mercado Pago</h1>
+  <p class="vel-page-subtitle"><strong>Checkout Pro en pesos argentinos (ARS), modalidad <code>manual_30d</code> (30 días sin renovación automática).</strong></p>
+
+  <nav class="vel-stepper" aria-label="Pasos de contratación de VEL">
+    <a class="vel-step" href="/p/contratar-vel.html">
+      <span class="vel-step-num">PASO 1</span>
+      <span class="vel-step-title">Contratar VEL</span>
+      <span class="vel-step-state">Inicio</span>
+    </a>
+    <a class="vel-step" href="/p/contrato-de-uso.html">
+      <span class="vel-step-num">PASO 2</span>
+      <span class="vel-step-title">Términos y Condiciones</span>
+      <span class="vel-step-state">Contrato</span>
+    </a>
+    <a class="vel-step" href="/p/registro-vel.html">
+      <span class="vel-step-num">PASO 3</span>
+      <span class="vel-step-title">Registro del suscriptor</span>
+      <span class="vel-step-state">Base de datos</span>
+    </a>
+    <a class="vel-step vel-step--active" href="/p/pago-vel.html">
+      <span class="vel-step-num">PASO 4</span>
+      <span class="vel-step-title">Pago mediante Mercado Pago</span>
+      <span class="vel-step-state">Paso actual</span>
+    </a>
+    <div class="vel-step vel-step--locked" aria-disabled="true">
+      <span class="vel-step-num">PASO 5</span>
+      <span class="vel-step-title">Descargar VEL</span>
+      <span class="vel-step-state">Requiere pago confirmado</span>
+    </div>
+  </nav>
+
+  <section class="vel-panel">
+    <h2>Detalle oficial del período (Checkout Pro · manual_30d)</h2>
+    <div class="vel-plan-card">
+      <div class="vel-kv-label" data-vel-plan-name>Suscripción mensual VEL</div>
+      <div class="vel-plan-price" data-vel-price>Consultando precio vigente...</div>
+      <p data-vel-frequency>Pago manual mediante Mercado Pago Checkout Pro por 30 días de acceso en ARS, sin renovación automática.</p>
+    </div>
+    <p>El importe se obtiene en tiempo real desde el servidor (<code>GET /api/get-pricing</code>) y se valida al generar la preferencia en <code>POST /api/create-preference</code>. La acreditación del pago se confirma únicamente mediante el webhook verificado en el backend (<code>POST /api/payment-webhook</code>).</p>
+  </section>
+
+  <section class="vel-panel">
+    <h2>Verificación previa y pago en Mercado Pago</h2>
+    <div class="vel-kv-list">
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Paso 2 · Contrato</span>
+        <span class="vel-kv-value" id="vel-contract-status">Verificando...</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Paso 3 · Suscriptor registrado</span>
+        <span class="vel-kv-value" id="vel-auth-status">Verificando...</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Estado comercial</span>
+        <span class="vel-kv-value" id="vel-sub-status">Verificando...</span>
+      </div>
+    </div>
+
+    <p id="vel-pago-alert" class="vel-alert" style="display:none;"></p>
+    <p id="vel-flow-alert" class="vel-alert" style="display:none;"></p>
+
+    <div class="vel-page-actions">
+      <button id="vel-pagar-btn" type="button" disabled aria-disabled="true" class="vel-button vel-primary vel-button--disabled">Verificando sesión...</button>
+      <button id="vel-pago-recheck-btn" type="button" class="vel-button vel-secondary" style="display:none;">Ya pagué — Verificar confirmación del servidor</button>
+      <a id="vel-pago-go-step5" class="vel-back" href="/p/descarga-vel.html" style="display:none;">Continuar al Paso 5: Descargar VEL</a>
+    </div>
+  </section>
+
+  <div class="vel-page-actions">
+    <a class="vel-button vel-secondary" href="/p/registro-vel.html">Volver al Paso 3: Registro del suscriptor</a>
+    <a class="vel-button vel-secondary" href="/p/confirmacion-vel.html">Verificar estado de pago</a>
+    <a class="vel-button vel-secondary" href="/">Volver a VEL</a>
+  </div>
+</article>

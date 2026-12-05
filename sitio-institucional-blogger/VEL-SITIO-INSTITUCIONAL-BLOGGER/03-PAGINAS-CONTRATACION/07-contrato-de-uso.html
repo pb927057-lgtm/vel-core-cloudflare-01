@@ -1,0 +1,73 @@
+<article class="vel-page" data-vel-flow="paso-2">
+  <span class="vel-area-badge">Área B · Paso 2 de 5</span>
+  <h1>Términos y Condiciones</h1>
+  <p class="vel-page-subtitle"><strong>Lectura obligatoria del Contrato de Uso y aceptación verificable antes del Registro.</strong></p>
+
+  <nav class="vel-stepper" aria-label="Pasos de contratación de VEL">
+    <a class="vel-step" href="/p/contratar-vel.html">
+      <span class="vel-step-num">PASO 1</span>
+      <span class="vel-step-title">Contratar VEL</span>
+      <span class="vel-step-state">Inicio del recorrido</span>
+    </a>
+    <a class="vel-step vel-step--active" href="/p/contrato-de-uso.html">
+      <span class="vel-step-num">PASO 2</span>
+      <span class="vel-step-title">Términos y Condiciones</span>
+      <span class="vel-step-state">Paso actual</span>
+    </a>
+    <div class="vel-step vel-step--locked" aria-disabled="true">
+      <span class="vel-step-num">PASO 3</span>
+      <span class="vel-step-title">Registro del suscriptor</span>
+      <span class="vel-step-state">Requiere aceptar contrato</span>
+    </div>
+    <div class="vel-step vel-step--locked" aria-disabled="true">
+      <span class="vel-step-num">PASO 4</span>
+      <span class="vel-step-title">Pago mediante Mercado Pago</span>
+      <span class="vel-step-state">Bloqueado (requiere Paso 3)</span>
+    </div>
+    <div class="vel-step vel-step--locked" aria-disabled="true">
+      <span class="vel-step-num">PASO 5</span>
+      <span class="vel-step-title">Descargar VEL</span>
+      <span class="vel-step-state">Bloqueado (requiere pago confirmado)</span>
+    </div>
+  </nav>
+
+  <div id="vel-contrato-texto">
+    <section class="vel-panel">
+      <h2>1. Objeto y modalidad de suscripción mensual</h2>
+      <p>El presente contrato regula el uso comercial de la aplicación web <strong>VEL</strong> (<span data-vel-plan-name>Suscripción Mensual VEL</span>), integrada por la arquitectura de custodia principal (<strong>VEL CORE</strong>) y terminal móvil (<strong>VEL MÓVIL</strong>).</p>
+      <p>La contratación se realiza exclusivamente bajo la modalidad de <strong>suscripción mensual recurrente en pesos argentinos (ARS)</strong> mediante Mercado Pago. El valor mensual vigente se informa siempre desde la configuración centralizada del servidor antes de iniciar el pago.</p>
+    </section>
+
+    <section class="vel-panel">
+      <h2>2. Confirmación efectiva del pago y acceso web</h2>
+      <p>El inicio de una autorización en Mercado Pago o el simple regreso del navegador al sitio institucional <strong>no</strong> confirman la suscripción ni habilitan el acceso a VEL.</p>
+      <p>El acceso a la aplicación web se habilita únicamente cuando el servidor valida criptográficamente la notificación oficial (webhook) de Mercado Pago, verifica el estado aprobado en la API y registra la autorización en la cuenta del suscriptor.</p>
+    </section>
+
+    <section class="vel-panel">
+      <h2>3. Vigencia, renovaciones y cancelación sin permanencia</h2>
+      <p>La suscripción se renueva mensualmente de forma automática mientras permanezca autorizada. El suscriptor puede cancelar futuras renovaciones en cualquier momento desde <strong>Mi cuenta</strong>, sin permanencia mínima ni penalidades.</p>
+      <p>Ante un pago rechazado, pausa o cancelación de la suscripción, el acceso comercial web se deshabilita automáticamente al perder vigencia el período abonado, sin eliminar la información local custodiada en el dispositivo del usuario.</p>
+    </section>
+
+    <section class="vel-panel">
+      <h2>4. Registro verificable de aceptación</h2>
+      <p>Al confirmar tu aceptación y completar el Registro (Paso 3), el servidor almacena en Firestore (<code>proyecto-vel</code>) una constancia persistente e inmutable con tu identificador de cuenta, la versión del contrato (<code>v1.0-2026-11</code>), el resumen SHA-256 del texto aceptado y la fecha y hora del servidor.</p>
+    </section>
+  </div>
+
+  <section class="vel-panel">
+    <h2>5. Aceptación expresa</h2>
+    <label class="vel-checkbox-row" for="vel-contrato-check">
+      <input id="vel-contrato-check" type="checkbox" />
+      <span>He leído y acepto los Términos y Condiciones de Uso de la suscripción mensual de VEL.</span>
+    </label>
+    <p id="vel-contrato-nota" class="vel-alert" style="display:none;"></p>
+  </section>
+
+  <div class="vel-page-actions">
+    <button id="vel-contrato-confirmar" type="button" disabled aria-disabled="true" class="vel-back vel-button--disabled">Marcá la casilla de aceptación para continuar</button>
+    <a class="vel-button vel-secondary" href="/p/contratar-vel.html">Volver al Paso 1: Contratar VEL</a>
+    <a class="vel-button vel-secondary" href="/">Volver a VEL</a>
+  </div>
+</article>

@@ -1,0 +1,84 @@
+<article class="vel-page" data-vel-flow="paso-5">
+  <span class="vel-area-badge">Área B · Paso 5 de 5</span>
+  <h1>Descargar VEL</h1>
+  <p class="vel-page-subtitle"><strong>El acceso e instalación de VEL se habilitan únicamente cuando el backend confirma el pago acreditado en la base de datos.</strong></p>
+
+  <nav class="vel-stepper" aria-label="Pasos de contratación de VEL">
+    <a class="vel-step" href="/p/contratar-vel.html">
+      <span class="vel-step-num">PASO 1</span>
+      <span class="vel-step-title">Contratar VEL</span>
+      <span class="vel-step-state">Inicio</span>
+    </a>
+    <a class="vel-step" href="/p/contrato-de-uso.html">
+      <span class="vel-step-num">PASO 2</span>
+      <span class="vel-step-title">Términos y Condiciones</span>
+      <span class="vel-step-state">Contrato</span>
+    </a>
+    <a class="vel-step" href="/p/registro-vel.html">
+      <span class="vel-step-num">PASO 3</span>
+      <span class="vel-step-title">Registro del suscriptor</span>
+      <span class="vel-step-state">Base de datos</span>
+    </a>
+    <a class="vel-step" href="/p/pago-vel.html">
+      <span class="vel-step-num">PASO 4</span>
+      <span class="vel-step-title">Pago mediante Mercado Pago</span>
+      <span class="vel-step-state">Checkout Pro</span>
+    </a>
+    <a class="vel-step vel-step--active" href="/p/descarga-vel.html">
+      <span class="vel-step-num">PASO 5</span>
+      <span class="vel-step-title">Descargar VEL</span>
+      <span class="vel-step-state">Paso actual</span>
+    </a>
+  </nav>
+
+  <section class="vel-panel">
+    <h2>Aplicación e instalación de VEL (PWA)</h2>
+    <p>VEL funciona como aplicación web instalable (PWA) en <code>https://vel-core-cloudflare-01.pb927057.workers.dev/</code> para tu teléfono principal (<strong>VEL CORE</strong>) y tu teléfono diario (<strong>VEL MÓVIL</strong>).</p>
+    <p>Este paso consulta directamente <code>GET /api/download-package?format=json</code> y solo libera el enlace autorizado con tu pase de acceso cuando el pago figura confirmado tras el webhook.</p>
+  </section>
+
+  <section class="vel-panel">
+    <h2>Estado verificable de habilitación</h2>
+    <div class="vel-kv-list">
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Cuenta autenticada</span>
+        <span class="vel-kv-value" id="vel-auth-status">Verificando...</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Contrato aceptado</span>
+        <span class="vel-kv-value" id="vel-contract-status">Verificando...</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Estado de suscripción</span>
+        <span class="vel-kv-value" id="vel-sub-status">Verificando...</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Habilitación Paso 5</span>
+        <span class="vel-kv-value" id="vel-acceso-estado">Bloqueado hasta confirmar pago</span>
+      </div>
+    </div>
+
+    <p id="vel-acceso-alert" class="vel-alert" style="display:none;"></p>
+    <p id="vel-flow-alert" class="vel-alert" style="display:none;"></p>
+
+    <div id="vel-step5-install-guide" class="vel-panel" style="display:none;margin-top:12px;">
+      <h3>Cómo instalar VEL en tus teléfonos</h3>
+      <ul>
+        <li>1. Abrí el enlace autorizado desde tu teléfono principal (<strong>VEL CORE</strong>) e instalala con <em>Instalar aplicación</em>.</li>
+        <li>2. Repetí desde tu teléfono diario (<strong>VEL MÓVIL</strong>) para agregarla a tu pantalla de inicio.</li>
+      </ul>
+    </div>
+
+    <div class="vel-page-actions">
+      <a id="vel-access-app-btn" href="/p/pago-vel.html" aria-disabled="true" rel="noopener noreferrer" class="vel-button vel-primary vel-button--disabled">Descarga bloqueada (requiere pago confirmado)</a>
+      <button id="vel-step5-recheck-btn" type="button" class="vel-button vel-secondary" style="display:none;">Actualizar estado de pago</button>
+    </div>
+  </section>
+
+  <div class="vel-page-actions">
+    <a class="vel-back" href="/p/confirmacion-vel.html">Verificar estado de pago</a>
+    <a class="vel-button vel-secondary" href="/p/mi-cuenta_0933576604.html">Ir a Mi cuenta</a>
+    <a class="vel-button vel-secondary" href="/p/pago-vel.html">Volver al Paso 4: Pago mediante Mercado Pago</a>
+    <a class="vel-button vel-secondary" href="/">Volver a VEL</a>
+  </div>
+</article>

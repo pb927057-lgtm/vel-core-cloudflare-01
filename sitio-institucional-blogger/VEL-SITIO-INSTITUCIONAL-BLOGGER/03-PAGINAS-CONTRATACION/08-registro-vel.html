@@ -1,0 +1,115 @@
+<article class="vel-page" data-vel-flow="paso-3">
+  <span class="vel-area-badge">Área B · Paso 3 de 5</span>
+  <h1>Registro del suscriptor en la base de datos</h1>
+  <p class="vel-page-subtitle"><strong>Iniciá sesión o registrate con enlace por correo (Firebase Authentication <code>proyecto-vel</code>) para guardar tu alta de suscriptor y la constancia de aceptación en la base de datos.</strong></p>
+
+  <nav class="vel-stepper" aria-label="Pasos de contratación de VEL">
+    <a class="vel-step" href="/p/contratar-vel.html">
+      <span class="vel-step-num">PASO 1</span>
+      <span class="vel-step-title">Contratar VEL</span>
+      <span class="vel-step-state">Completado</span>
+    </a>
+    <a class="vel-step" href="/p/contrato-de-uso.html">
+      <span class="vel-step-num">PASO 2</span>
+      <span class="vel-step-title">Términos y Condiciones</span>
+      <span class="vel-step-state">Requerido</span>
+    </a>
+    <a class="vel-step vel-step--active" href="/p/registro-vel.html">
+      <span class="vel-step-num">PASO 3</span>
+      <span class="vel-step-title">Registro del suscriptor</span>
+      <span class="vel-step-state">Paso actual</span>
+    </a>
+    <div class="vel-step vel-step--locked" aria-disabled="true">
+      <span class="vel-step-num">PASO 4</span>
+      <span class="vel-step-title">Pago mediante Mercado Pago</span>
+      <span class="vel-step-state">Requiere registro confirmado</span>
+    </div>
+    <div class="vel-step vel-step--locked" aria-disabled="true">
+      <span class="vel-step-num">PASO 5</span>
+      <span class="vel-step-title">Descargar VEL</span>
+      <span class="vel-step-state">Bloqueado (requiere pago confirmado)</span>
+    </div>
+  </nav>
+
+  <section class="vel-panel">
+    <h2>Estado de requisitos previos y base de datos</h2>
+    <div class="vel-kv-list">
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Paso 2 · Términos y Condiciones</span>
+        <span class="vel-kv-value" id="vel-contract-status">Verificando...</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Firebase (proyecto-vel)</span>
+        <span class="vel-kv-value" id="vel-firebase-estado">Verificando...</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Sesión actual</span>
+        <span class="vel-kv-value" id="vel-auth-status">Sin sesión</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Registro en suscriptores/{uid}</span>
+        <span class="vel-kv-value" id="vel-db-register-status">Pendiente de autenticación</span>
+      </div>
+    </div>
+    <p id="vel-flow-alert" class="vel-alert" style="display:none;"></p>
+  </section>
+
+  <section class="vel-panel" id="vel-step3-form-panel">
+    <h2>Acceso sin contraseña (identidad única VEL)</h2>
+    <p>Ingresá tu correo electrónico para recibir un enlace de acceso único de Firebase Authentication. Con la misma cuenta que usás en VEL, el servidor registrará en <code>suscriptores/{uid}</code> los campos acordados (<code>uid</code>, <code>email</code>, <code>estado</code>, <code>plan</code>, <code>venceEl</code>, <code>modalidadComercial</code>, <code>altaCompletadaEl</code> y <code>bajaSolicitadaEl</code>) junto con la aceptación del contrato.</p>
+
+    <form id="vel-form-email-link" class="vel-form">
+      <div class="vel-field">
+        <label class="vel-label" for="vel-auth-email">Correo electrónico *</label>
+        <input class="vel-input" id="vel-auth-email" type="email" required autocomplete="email" placeholder="nombre@correo.com" />
+      </div>
+      <div class="vel-page-actions">
+        <button id="vel-send-link-btn" type="submit" class="vel-button vel-primary">Enviar enlace de acceso por correo</button>
+      </div>
+    </form>
+
+    <p id="vel-reg-info" class="vel-alert vel-alert--ok" style="display:none;"></p>
+    <p id="vel-reg-alert" class="vel-alert" style="display:none;"></p>
+  </section>
+
+  <section class="vel-panel" id="vel-step3-done-panel" style="display:none;">
+    <h2>Suscriptor registrado en la base de datos</h2>
+    <p>Tu cuenta fue autenticada y sincronizada por el backend en <code>suscriptores/{uid}</code> con los campos definidos para VEL:</p>
+    <div class="vel-kv-list">
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">UID</span>
+        <span class="vel-kv-value" id="vel-reg-user-uid">—</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Correo electrónico</span>
+        <span class="vel-kv-value" id="vel-reg-user-email">—</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Estado comercial</span>
+        <span class="vel-kv-value" id="vel-reg-user-estado">—</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Modalidad comercial</span>
+        <span class="vel-kv-value" id="vel-reg-user-modality">manual_30d</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Alta registrada el</span>
+        <span class="vel-kv-value" id="vel-reg-user-alta">—</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Contrato aceptado</span>
+        <span class="vel-kv-value" id="vel-reg-user-contract">—</span>
+      </div>
+    </div>
+    <p id="vel-reg-done-alert" class="vel-alert" style="display:none;"></p>
+    <div class="vel-page-actions">
+      <a id="vel-step3-go-step4" class="vel-back" href="/p/pago-vel.html">Continuar al Paso 4: Pago mediante Mercado Pago</a>
+      <button id="vel-reg-logout" type="button" class="vel-button vel-secondary">Cerrar sesión</button>
+    </div>
+  </section>
+
+  <div class="vel-page-actions">
+    <a class="vel-button vel-secondary" href="/p/contrato-de-uso.html">Volver al Paso 2: Términos y Condiciones</a>
+    <a class="vel-button vel-secondary" href="/">Volver a VEL</a>
+  </div>
+</article>

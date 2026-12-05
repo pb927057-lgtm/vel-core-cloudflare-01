@@ -1,0 +1,79 @@
+<article class="vel-page" data-vel-flow="paso-1">
+  <span class="vel-area-badge">Área B · Paso 1 de 5</span>
+  <h1>Contratar VEL</h1>
+  <p class="vel-page-subtitle"><strong>Recorrido definitivo de cinco pasos para contratar VEL bajo modalidad manual de 30 días (Checkout Pro) y habilitar la descarga confirmada por el servidor.</strong></p>
+
+  <nav class="vel-stepper" aria-label="Pasos de contratación de VEL">
+    <a class="vel-step vel-step--active" href="/p/contratar-vel.html">
+      <span class="vel-step-num">PASO 1</span>
+      <span class="vel-step-title">Contratar VEL</span>
+      <span class="vel-step-state">Paso actual (inicio)</span>
+    </a>
+    <a class="vel-step" href="/p/contrato-de-uso.html">
+      <span class="vel-step-num">PASO 2</span>
+      <span class="vel-step-title">Términos y Condiciones</span>
+      <span class="vel-step-state">Siguiente paso</span>
+    </a>
+    <div class="vel-step vel-step--locked" aria-disabled="true">
+      <span class="vel-step-num">PASO 3</span>
+      <span class="vel-step-title">Registro del suscriptor</span>
+      <span class="vel-step-state">Bloqueado (requiere Paso 2)</span>
+    </div>
+    <div class="vel-step vel-step--locked" aria-disabled="true">
+      <span class="vel-step-num">PASO 4</span>
+      <span class="vel-step-title">Pago mediante Mercado Pago</span>
+      <span class="vel-step-state">Bloqueado (requiere Paso 3)</span>
+    </div>
+    <div class="vel-step vel-step--locked" aria-disabled="true">
+      <span class="vel-step-num">PASO 5</span>
+      <span class="vel-step-title">Descargar VEL</span>
+      <span class="vel-step-state">Bloqueado (requiere pago confirmado)</span>
+    </div>
+  </nav>
+
+  <section class="vel-panel">
+    <h2>Modalidad comercial vigente (manual_30d)</h2>
+    <div class="vel-plan-card">
+      <div class="vel-kv-label" data-vel-plan-name>Suscripción mensual VEL</div>
+      <div class="vel-plan-price" data-vel-price>Consultando precio vigente...</div>
+      <p data-vel-frequency>Mercado Pago Checkout Pro por períodos de 30 días (ARS), sin renovación automática ni débitos automáticos.</p>
+    </div>
+    <p>Al acreditarse tu pago en el servidor, se habilita tu acceso e instalación de VEL (<code>https://vel-core-cloudflare-01.pb927057.workers.dev/</code>) vinculado a tu identidad única en Firebase (<code>proyecto-vel</code>).</p>
+  </section>
+
+  <section class="vel-panel">
+    <h2>Circuito oficial de cinco pasos</h2>
+    <ul>
+      <li><strong>Paso 1 — Contratar VEL:</strong> consultás la tarifa oficial vigente obtenida del backend y la modalidad <code>manual_30d</code> sin renovación automática.</li>
+      <li><strong>Paso 2 — Términos y Condiciones:</strong> leés el Contrato de Uso y marcás tu aceptación expresa antes de registrar tu cuenta.</li>
+      <li><strong>Paso 3 — Registro del suscriptor en la base de datos:</strong> iniciás sesión con enlace por correo (Firebase Authentication) y el backend registra tu cuenta en <code>suscriptores/{uid}</code> y la aceptación contractual.</li>
+      <li><strong>Paso 4 — Pago mediante Mercado Pago:</strong> abonás el período de 30 días mediante Mercado Pago Checkout Pro. El retorno del navegador no habilita el servicio; el acceso depende del webhook verificado en el servidor.</li>
+      <li><strong>Paso 5 — Descargar VEL:</strong> una vez confirmado el pago por el backend, se habilita el acceso para abrir e instalar VEL.</li>
+    </ul>
+  </section>
+
+  <section class="vel-panel">
+    <h2>Estado de tu sesión</h2>
+    <div class="vel-kv-list">
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Autenticación Firebase</span>
+        <span class="vel-kv-value" id="vel-auth-status">Verificando...</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Estado del suscriptor</span>
+        <span class="vel-kv-value" id="vel-sub-status">Sin verificar</span>
+      </div>
+      <div class="vel-kv-item">
+        <span class="vel-kv-label">Paso 5 · Descargar VEL</span>
+        <span class="vel-kv-value" id="vel-paso5-state">Bloqueado hasta confirmar pago</span>
+      </div>
+    </div>
+    <p id="vel-flow-alert" class="vel-alert" style="display:none;"></p>
+  </section>
+
+  <div class="vel-page-actions">
+    <a class="vel-back" href="/p/contrato-de-uso.html">Continuar al Paso 2: Términos y Condiciones</a>
+    <a class="vel-button vel-secondary" href="/p/suscripciones-y-pagos.html">Ver Suscripciones y pagos</a>
+    <a class="vel-button vel-secondary" href="/">Volver a VEL</a>
+  </div>
+</article>
