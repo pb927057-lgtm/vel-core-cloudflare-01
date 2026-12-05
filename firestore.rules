@@ -73,13 +73,13 @@ service cloud.firestore {
         allow create: if request.auth != null
                       && request.auth.token.firebase.sign_in_provider != 'anonymous'
                       && request.auth.uid == uid
-                      && versionId in ['1.0-draft', '1.2']
+                      && versionId == '1.2'
                       && request.resource.data.keys().hasOnly(['uid', 'versionContrato', 'urlContrato', 'aceptado', 'fechaAceptacion'])
                       && request.resource.data.keys().hasAll(['uid', 'versionContrato', 'urlContrato', 'aceptado', 'fechaAceptacion'])
                       && request.resource.data.uid == request.auth.uid
                       && request.resource.data.aceptado == true
-                      && request.resource.data.versionContrato == versionId
-                      && request.resource.data.urlContrato == 'https://proyecto-vel.blogspot.com/2026/11/terminos-y-condiciones-y-contrato-de-uso.html'
+                      && request.resource.data.versionContrato == '1.2'
+                      && request.resource.data.urlContrato == 'https://proyecto-vel.blogspot.com/p/contrato-de-uso.html'
                       && request.resource.data.fechaAceptacion == request.time
                       && !(request.auth.token.email in ['soporte@vel.com', 'admin@vel.com', 'pb927057@gmail.com']);
         allow update, delete: if false;
@@ -97,8 +97,8 @@ service cloud.firestore {
                     && request.resource.data.keys().hasAll(['uid', 'versionContrato', 'urlContrato', 'aceptado', 'fechaAceptacion'])
                     && request.resource.data.uid == request.auth.uid
                     && request.resource.data.aceptado == true
-                    && request.resource.data.versionContrato in ['1.0-draft', '1.2']
-                    && request.resource.data.urlContrato == 'https://proyecto-vel.blogspot.com/2026/11/terminos-y-condiciones-y-contrato-de-uso.html'
+                    && request.resource.data.versionContrato == '1.2'
+                    && request.resource.data.urlContrato == 'https://proyecto-vel.blogspot.com/p/contrato-de-uso.html'
                     && request.resource.data.fechaAceptacion == request.time
                     && !(request.auth.token.email in ['soporte@vel.com', 'admin@vel.com', 'pb927057@gmail.com']);
       allow update, delete: if false;
