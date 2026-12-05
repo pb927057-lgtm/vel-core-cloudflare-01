@@ -1,13 +1,15 @@
 import type { SubscriptionRuntimeStatus } from '../../src/contracts/velContracts';
 import type { FirestoreRestClient } from './firebaseRest';
 import { verifyPairSubscriptionAccess } from './subscriptionAccess';
-import type {
-  AccountDeviceSummary,
-  AuthorizationRecord,
-  DeviceLinkRecord,
-  DeviceRecord,
-  DeviceRole,
-  SuscriptorAdminRecord
+import {
+  OFFICIAL_CONTRACT_URL,
+  OFFICIAL_CONTRACT_VERSION,
+  type AccountDeviceSummary,
+  type AuthorizationRecord,
+  type DeviceLinkRecord,
+  type DeviceRecord,
+  type DeviceRole,
+  type SuscriptorAdminRecord
 } from './types';
 import { base64ToBytes, sha256Bytes } from './webCrypto';
 
@@ -1429,10 +1431,39 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
       return rows.map((r) => r.data);
     },
     async hasAcceptedContract(uid: string, version: string): Promise<boolean> {
+      const cleanUid = String(uid || '').trim();
+      const requestedVersion = String(version || '').trim();
+      if (!cleanUid || requestedVersion !== OFFICIAL_CONTRACT_VERSION) {
+        return false;
+      }
+
       const doc = await client.getDocument<Record<string, any>>(
-        `suscriptores/${uid}/historial_contratos/${version}`
+        `suscriptores/${cleanUid}/historial_contratos/${OFFICIAL_CONTRACT_VERSION}`
       );
-      return Boolean(doc && doc.uid === uid && doc.versionContrato === version && doc.aceptado === true);
+      if (!doc) {
+        return false;
+      }
+
+      const hasValidTimestamp =
+        typeof doc.fechaAceptacion === 'string'
+          ? doc.fechaAceptacion.trim().length > 0 && !Number.isNaN(Date.parse(doc.fechaAceptacion))
+          : doc.fechaAceptacion instanceof Date
+          ? !Number.isNaN(doc.fechaAceptacion.getTime())
+          : Boolean(
+              doc.fechaAceptacion &&
+                typeof doc.fechaAceptacion === 'object' &&
+                (typeof (doc.fechaAceptacion as any).toDate === 'function' ||
+                  typeof (doc.fechaAceptacion as any).seconds === 'number' ||
+                  typeof (doc.fechaAceptacion as any)._seconds === 'number')
+            );
+
+      return Boolean(
+        doc.uid === cleanUid &&
+          doc.versionContrato === OFFICIAL_CONTRACT_VERSION &&
+          doc.urlContrato === OFFICIAL_CONTRACT_URL &&
+          doc.aceptado === true &&
+          hasValidTimestamp
+      );
     }
   };
 }
