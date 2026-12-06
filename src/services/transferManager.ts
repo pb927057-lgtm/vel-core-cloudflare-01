@@ -127,7 +127,7 @@ export class VelTransferManager {
             : {
                 ok: false,
                 unconfirmed: true,
-                error: `ESTADO DESCONOCIDO: conexión interrumpida (${reason}) antes de confirmar en VEL CORE. Toca Reintentar.`
+                error: `ESTADO DESCONOCIDO: conexión interrumpida (${reason}) antes de confirmar en VEL CORE.`
               }
         );
       }
@@ -456,7 +456,7 @@ export class VelTransferManager {
         resolve({
           ok: false,
           unconfirmed: true,
-          error: 'ESTADO DESCONOCIDO: VEL CORE no confirmó la recepción a tiempo. Toca Reintentar.'
+          error: 'ESTADO DESCONOCIDO: VEL CORE no confirmó la recepción a tiempo.'
         });
       }, timeoutMs);
       this.itemAckWaiters.set(itemId, { resolve, timer });
@@ -484,7 +484,7 @@ export class VelTransferManager {
         syncStatus: 'pending',
         message:
           rawError ||
-          'Suscripción activa requerida para enviar — guardado localmente. Toca Reintentar cuando esté activa.'
+          'Suscripción activa requerida para enviar. No se conservará contenido en MÓVIL.'
       };
     }
     if (reason === 'SUBSCRIPTION_EXPIRED') {
@@ -492,7 +492,7 @@ export class VelTransferManager {
         syncStatus: 'pending',
         message:
           rawError ||
-          'Suscripción no activa — envío pausado. Guardado localmente. Toca Reintentar tras renovar.'
+          'Suscripción no activa. No se conservará contenido en MÓVIL.'
       };
     }
     if (reason === 'SUBSCRIPTION_ACCOUNT_MISMATCH') {
@@ -500,7 +500,7 @@ export class VelTransferManager {
         syncStatus: 'pending',
         message:
           rawError ||
-          'CORE y MÓVIL deben pertenecer a la misma cuenta VEL activa. Guardado localmente.'
+          'CORE y MÓVIL deben pertenecer a la misma cuenta VEL activa. No se conservará contenido en MÓVIL.'
       };
     }
     if (reason === 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE') {
@@ -508,13 +508,13 @@ export class VelTransferManager {
         syncStatus: 'pending',
         message:
           rawError ||
-          'ESTADO DESCONOCIDO: no se pudo verificar la suscripción con el servidor. Toca Reintentar.'
+          'ESTADO DESCONOCIDO: no se pudo verificar la suscripción con el servidor. No se conservará contenido en MÓVIL.'
       };
     }
     if (reason === 'NOT_LINKED') {
       return {
         syncStatus: 'pending',
-        message: rawError || 'Los teléfonos no están vinculados en el servidor. Guardado localmente.'
+        message: rawError || 'Los teléfonos no están vinculados en el servidor. No se conservará contenido en MÓVIL.'
       };
     }
     if (reason === 'RECIPIENT_OFFLINE') {
@@ -522,13 +522,13 @@ export class VelTransferManager {
         syncStatus: 'pending',
         message:
           rawError ||
-          'El otro teléfono no está conectado ahora. Guardado localmente. Toca Reintentar cuando esté en línea.'
+          'El otro teléfono no está conectado ahora. No se conservará contenido en MÓVIL.'
       };
     }
     if (reason === 'ROUTE_TIMEOUT') {
       return {
         syncStatus: 'pending',
-        message: 'ESTADO DESCONOCIDO: no se pudo confirmar el envío con el servidor. Toca Reintentar.'
+        message: 'ESTADO DESCONOCIDO: no se pudo confirmar el envío con el servidor.'
       };
     }
     return {
