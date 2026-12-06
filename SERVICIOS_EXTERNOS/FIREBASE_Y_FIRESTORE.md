@@ -9,10 +9,11 @@ Guía oficial de integración, configuración y diagnóstico de **Firebase Authe
 En VEL 0.1, Firebase cumple exclusivamente funciones de **autenticación** y **control administrativo/técnico**. Nunca almacena fotos, vídeos, notas, archivos, mensajes ni claves privadas.
 
 - **Firebase Authentication (`proyecto-vel`):**
-  - **Instancia comercial (`[DEFAULT]` en `src/services/firebase.ts`):** acceso sin contraseña mediante enlace de correo electrónico (*Email Link*) para cuentas de suscriptor.
+  - **Instancia comercial (`[DEFAULT]` en `src/services/firebase.ts`):** acceso sin contraseña mediante enlace de correo electrónico (*Email Link*) para cuentas de suscriptor. El correo se mantiene en Firebase Authentication como credencial de acceso.
   - **Instancia técnica de dispositivo (`vel-device-auth` en `src/services/firebase.ts`):** autenticación anónima aislada por instalación de teléfono (`VEL CORE` o `VEL MÓVIL`) para emitir ID Tokens sin sobrescribir la sesión comercial.
 - **Cloud Firestore (`proyecto-vel`, reglas en `firestore.rules`):**
   - Almacena únicamente metadatos técnicos de dispositivos (`dispositivos`), vínculos (`vinculaciones`), autorizaciones (`autorizaciones`), ficha comercial de suscripción (`suscriptores`), aceptación inmutable del contrato (`suscriptores/{uid}/historial_contratos/1.2` y `aceptaciones_contrato`), precios (`configuracion_comercial`), preferencias (`preferencias_pago`), pagos (`pagos_procesados`) y eventos webhook (`webhook_events`).
+  - Los documentos de Firestore no guardan el correo del titular: `suscriptores` y `preferencias_pago` se identifican por UID y referencias de pago. El correo autenticado se entrega a Mercado Pago cuando hace falta, pero VEL no lo conserva en esos documentos.
 
 ---
 
