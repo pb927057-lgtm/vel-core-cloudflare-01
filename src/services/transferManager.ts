@@ -226,7 +226,6 @@ export class VelTransferManager {
     if (this.isDisposed) return;
     let items = await this.store.listItems();
     if (this.role === 'TERMINAL' && !this.hasPurgedLegacyTerminalItems) {
-      this.hasPurgedLegacyTerminalItems = true;
       // Migración de versiones anteriores: elimina de MÓVIL cualquier contenido
       // que hubiera quedado persistido. Los elementos no confirmados se notifican
       // como estado mínimo; nunca se reenvían automáticamente.
@@ -247,6 +246,7 @@ export class VelTransferManager {
       if (legacyMovilItems.length > 0) {
         items = await this.store.listItems();
       }
+      this.hasPurgedLegacyTerminalItems = true;
     }
     const transientSummaries = Array.from(this.transientItems.values()).map(toItemSummary);
     const combined = [...transientSummaries, ...items].sort((a, b) => b.createdAt - a.createdAt);
