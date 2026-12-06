@@ -18,7 +18,8 @@ export const db = getFirestore(app);
 
 export interface SuscriptorDocument {
   uid: string;
-  email: string;
+  /** Legacy field: read only; VEL no longer writes account email to Firestore. */
+  email?: string;
   estado: SubscriberStatus;
   plan: string | null;
   fechaAlta: Timestamp | any;
@@ -109,7 +110,7 @@ export async function getSubscriberDocument(uid: string): Promise<SuscriptorDocu
  * 2. Si existe, no lo duplica ni sobreescribe sus campos, retornando los datos actuales.
  * 3. Si no existe, crea la ficha inicial:
  *    - uid: UID de Firebase Auth
- *    - email: Correo autenticado
+ *    - No almacena correo electrónico: Firebase Authentication conserva la identidad de acceso.
  *    - estado: "pendiente_pago"
  *    - plan: null
  *    - fechaAlta: serverTimestamp()
@@ -132,7 +133,6 @@ export async function ensureSubscriberDocument(uid: string, email: string): Prom
     // 2. Creación del documento inicial con campos estrictos
     const newDocData: SuscriptorDocument = {
       uid,
-      email: email.trim(),
       estado: 'pendiente_pago',
       plan: null,
       fechaAlta: serverTimestamp(),
