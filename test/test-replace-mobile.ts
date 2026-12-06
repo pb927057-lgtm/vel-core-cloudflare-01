@@ -424,7 +424,7 @@ async function runTests() {
     await waitFor(
       () =>
         coreManager.getSnapshot().items.length === 2 &&
-        mov1Manager.getSnapshot().items.every((i) => i.syncStatus === 'synced'),
+        mov1Manager.getSnapshot().items.length === 0,
       5000,
       'Datos previos copiados en CORE'
     );
@@ -516,7 +516,7 @@ async function runTests() {
     await waitFor(
       () =>
         coreManager.getSnapshot().items.some((i) => i.title === 'Desde MÓVIL 2') &&
-        mov2Manager!.getSnapshot().items.every((i) => i.syncStatus === 'synced'),
+        mov2Manager!.getSnapshot().items.length === 0,
       5000,
       'MÓVIL 2 transfiere datos cifrados a CORE'
     );
