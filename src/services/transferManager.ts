@@ -84,11 +84,12 @@ export class VelTransferManager {
 
   private inFlightItemIds = new Set<string>();
   private sendQueueChain: Promise<void> = Promise.resolve();
-  private hasNormalizedInterrupted = false;
+  private hasPurgedLegacyTerminalItems = false;
   private isFlushing = false;
   private isDisposed = false;
   private listeners = new Set<(snap: TransferManagerSnapshot) => void>();
   private transferErrorListeners = new Set<(event: { itemId: string; title?: string; error: string }) => void>();
+  private pendingTransferErrors: Array<{ itemId: string; title?: string; error: string }> = [];
   private unsubscribeRelay: (() => void) | null = null;
   private unsubscribeLost: (() => void) | null = null;
 
@@ -199,6 +200,10 @@ export class VelTransferManager {
     listener: (event: { itemId: string; title?: string; error: string }) => void
   ): () => void {
     this.transferErrorListeners.add(listener);
+    if (this.pendingTransferErrors.length > 0) {
+      const pending = this.pendingTransferErrors.splice(0);
+      for (const event of pending) listener(event);
+    }
     return () => this.transferErrorListeners.delete(listener);
   }
 
@@ -208,28 +213,34 @@ export class VelTransferManager {
   }
 
   private emitTransferError(itemId: string, error: string, title?: string) {
-    for (const l of this.transferErrorListeners) {
-      l({ itemId, title, error });
+    const event = { itemId, title, error };
+    if (this.transferErrorListeners.size === 0) {
+      this.pendingTransferErrors.push(event);
+      return;
     }
+    for (const l of this.transferErrorListeners) l(event);
   }
 
   public async refresh(): Promise<void> {
     if (this.isDisposed) return;
     let items = await this.store.listItems();
-    if (!this.hasNormalizedInterrupted) {
-      this.hasNormalizedInterrupted = true;
-      const interrupted = items.filter(
-        (i) => i.ownerRole === 'TERMINAL' && i.syncStatus === 'sending' && !this.inFlightItemIds.has(i.id)
-      );
-      if (interrupted.length > 0) {
-        for (const it of interrupted) {
-          await this.store.deleteItem(it.id);
+    if (this.role === 'TERMINAL' && !this.hasPurgedLegacyTerminalItems) {
+      this.hasPurgedLegacyTerminalItems = true;
+      // Migración de versiones anteriores: elimina de MÓVIL cualquier contenido
+      // que hubiera quedado persistido. Los elementos no confirmados se notifican
+      // como estado mínimo; nunca se reenvían automáticamente.
+      const legacyTerminalItems = items.filter((item) => item.ownerRole === 'TERMINAL');
+      for (const item of legacyTerminalItems) {
+        await this.store.deleteItem(item.id);
+        if (item.syncStatus !== 'synced') {
           this.emitTransferError(
-            it.id,
-            'Estado desconocido: CORE no confirmó la recepción antes de interrumpirse el envío. Por seguridad, VEL no conservó el contenido en MÓVIL. Vuelve a seleccionarlo para enviarlo.',
-            it.title
+            item.id,
+            'Se retiró de MÓVIL un contenido anterior que no tenía confirmación de CORE. Vuelve a seleccionarlo cuando ambos teléfonos estén conectados.',
+            'Envío anterior'
           );
         }
+      }
+      if (legacyTerminalItems.length > 0) {
         items = await this.store.listItems();
       }
     }
