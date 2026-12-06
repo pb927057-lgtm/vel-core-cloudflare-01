@@ -312,6 +312,19 @@ async function runTests() {
   const coreLocalStore = new VelLocalStore(coreStorage);
   const movLocalStore = new VelLocalStore(movStorage);
 
+  // Simular datos que una versión anterior dejó persistidos en MÓVIL.
+  const legacyMobileNote = await movLocalStore.saveNote(
+    'TERMINAL',
+    'Nota heredada',
+    'Este contenido debe retirarse de IndexedDB al actualizar VEL.'
+  );
+  const legacyMobileFile = await movLocalStore.saveLocalFile('TERMINAL', {
+    name: 'archivo-heredado.txt',
+    type: 'text/plain',
+    size: 18,
+    blob: new Blob(['contenido heredado'], { type: 'text/plain' })
+  });
+
   const coreUid = 'uid-stage2-core';
   const movUid = 'uid-stage2-mov';
   const subUid = 'sub-stage2-1';
@@ -369,8 +382,23 @@ async function runTests() {
     role: 'TERMINAL',
     store: movLocalStore
   });
+  let legacyCleanupNotified = false;
+  movManager.onTransferError((event) => {
+    if (event.title === 'Envío anterior') legacyCleanupNotified = true;
+  });
 
   try {
+    await waitFor(
+      async () =>
+        (await movLocalStore.getItem(legacyMobileNote.id)) === null &&
+        (await movLocalStore.getItem(legacyMobileFile.id)) === null,
+      3000,
+      'Migración elimina de IndexedDB los contenidos heredados de MÓVIL'
+    );
+    assert(
+      legacyCleanupNotified && movManager.getSnapshot().items.length === 0,
+      'La migración elimina copias heredadas y notifica el estado mínimo sin conservar contenido'
+    );
     console.log('--- 1. Conexión y emparejamiento en 1 paso (código numérico) ---');
     coreClient.connect(wssUrl);
     movClient.connect(wssUrl);
