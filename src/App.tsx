@@ -1305,7 +1305,7 @@ export function App() {
                     VEL MÓVIL — Teléfono diario (contigo)
                   </span>
                   <span className="text-xs text-[#CBD5E1] block leading-relaxed">
-                    Envía fotos, archivos y notas a tu VEL CORE. MÓVIL elimina el contenido temporal cuando CORE confirma su recepción.
+                    Envía fotos, archivos y notas a tu VEL CORE. MÓVIL los mantiene solo en RAM durante el envío y los descarta al confirmar CORE.
                   </span>
                 </div>
               </button>
