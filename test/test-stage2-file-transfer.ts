@@ -395,23 +395,21 @@ async function runTests() {
     );
     assert(true, 'Ambos teléfonos pasan a LINKED y se ven en línea');
 
-    console.log('\n--- 2. Envío de nota: copia en ambos teléfonos y borrado independiente ---');
+    console.log('\n--- 2. Envío de nota: custodia final exclusiva en CORE ---');
     await movManager.addNote('Clave WiFi casa', 'Red: CasaVel_5G / Clave: 99887766');
 
     await waitFor(
-      () =>
-        coreManager.getSnapshot().items.some((i) => i.title === 'Clave WiFi casa') &&
-        movManager.getSnapshot().items.some((i) => i.title === 'Clave WiFi casa' && i.syncStatus === 'synced'),
+      () => coreManager.getSnapshot().items.some((i) => i.title === 'Clave WiFi casa'),
       4000,
-      'Nota sincronizada en ambos teléfonos'
+      'Nota confirmada y guardada en CORE'
     );
 
-    const movNoteSummary = movManager.getSnapshot().items.find((i) => i.title === 'Clave WiFi casa')!;
-    const coreNoteRecord = await coreLocalStore.getItem(movNoteSummary.id);
+    const coreNoteSummary = coreManager.getSnapshot().items.find((i) => i.title === 'Clave WiFi casa')!;
+    const coreNoteRecord = await coreLocalStore.getItem(coreNoteSummary.id);
     assert(
-      movNoteSummary.syncStatus === 'synced' &&
-        coreNoteRecord?.textContent === 'Red: CasaVel_5G / Clave: 99887766',
-      'Nota conservada en MÓVIL como synced y copiada en CORE'
+      coreNoteRecord?.textContent === 'Red: CasaVel_5G / Clave: 99887766' &&
+        (await movLocalStore.getItem(coreNoteSummary.id)) === null,
+      'CORE conserva la nota y MÓVIL elimina su copia temporal tras la confirmación'
     );
 
     console.log('\n--- 3. Envío de archivo multi-fragmento (>300 KB) ---');
@@ -426,37 +424,32 @@ async function runTests() {
     ]);
 
     await waitFor(
-      () =>
-        coreManager.getSnapshot().items.some((i) => i.title === 'foto-vacaciones.jpg') &&
-        movManager.getSnapshot().items.some((i) => i.title === 'foto-vacaciones.jpg' && i.syncStatus === 'synced'),
+      () => coreManager.getSnapshot().items.some((i) => i.title === 'foto-vacaciones.jpg'),
       6000,
-      'Archivo multi-fragmento copiado en CORE'
+      'Archivo multi-fragmento confirmado y copiado en CORE'
     );
 
-    const movPhotoSummary = movManager.getSnapshot().items.find((i) => i.title === 'foto-vacaciones.jpg')!;
-    const corePhotoRecord = await coreLocalStore.getItem(movPhotoSummary.id);
+    const corePhotoSummary = coreManager.getSnapshot().items.find((i) => i.title === 'foto-vacaciones.jpg')!;
+    const corePhotoRecord = await coreLocalStore.getItem(corePhotoSummary.id);
     const corePhotoBytes = new Uint8Array(await corePhotoRecord!.blob!.arrayBuffer());
     assert(
       bytesEqual(corePhotoBytes, binaryPayload) &&
-        (await movLocalStore.getItem(movPhotoSummary.id)) !== null,
-      'CORE reconstruye archivo bit a bit y MÓVIL conserva su copia local'
+        (await movLocalStore.getItem(corePhotoSummary.id)) === null,
+      'CORE reconstruye el archivo bit a bit y MÓVIL elimina su copia temporal tras el ACK'
     );
 
-    // Usuario borra del MÓVIL -> CORE conserva intacto
-    await movManager.deleteFromThisPhone(movPhotoSummary.id);
-    assert(
-      (await movLocalStore.getItem(movPhotoSummary.id)) === null &&
-        (await coreLocalStore.getItem(movPhotoSummary.id)) !== null,
-      'Borrar de este móvil elimina solo en MÓVIL y deja intacta la copia en VEL CORE'
-    );
-
-    console.log('\n--- 4. Guardado offline en MÓVIL, conservación local al volver CORE y reintento manual ---');
+    console.log('\n--- 4. Sin conexión: no guardar contenido ni crear cola persistente ---');
     coreClient.disconnect();
     await waitFor(() => !movClient.getSnapshot().peerOnline, 3000, 'MÓVIL detecta CORE offline');
 
-    await movManager.addNote('Nota offline', 'Escrita sin conexión con CORE');
+    let offlineNoteRejected = false;
+    try {
+      await movManager.addNote('Nota offline', 'Escrita sin conexión con CORE');
+    } catch {
+      offlineNoteRejected = true;
+    }
     const offlineBytes = makePatternBytes(70_000, 321);
-    await movManager.addFiles([
+    const offlineFileResult = await movManager.addFiles([
       {
         name: 'documento.pdf',
         type: 'application/pdf',
@@ -464,14 +457,12 @@ async function runTests() {
         blob: new Blob([toExactArrayBuffer(offlineBytes)], { type: 'application/pdf' })
       }
     ]);
-
-    const pendingItems = movManager.getSnapshot().items.filter((i) => i.syncStatus === 'pending');
     assert(
-      pendingItems.length === 2,
-      'Los elementos guardados con CORE offline permanecen seguros en MÓVIL como pending'
+      offlineNoteRejected && offlineFileResult.saved === 0 && offlineFileResult.errors.length === 1 &&
+        movManager.getSnapshot().items.length === 0,
+      'Sin CORE en línea, MÓVIL rechaza notas y archivos sin conservar contenido'
     );
 
-    // Reconectar CORE -> NO debe auto-enviar elementos pendientes hasta que el usuario toque Reintentar
     coreClient.connect(wssUrl);
     await waitFor(
       () => movClient.getState() === 'LINKED' && movClient.getSnapshot().peerOnline,
@@ -482,22 +473,20 @@ async function runTests() {
     assert(
       !coreManager.getSnapshot().items.some((i) => i.title === 'Nota offline') &&
         !coreManager.getSnapshot().items.some((i) => i.title === 'documento.pdf') &&
-        movManager.getSnapshot().items.filter((i) => i.syncStatus === 'pending').length === 2,
-      'Al volver la conexión NO se envían automáticamente los elementos pendientes'
+        movManager.getSnapshot().items.length === 0,
+      'Al reconectar no existe una cola pendiente ni se envían datos automáticamente'
     );
 
-    for (const p of pendingItems) {
-      await movManager.retryItem(p.id);
-    }
+    await movManager.addNote('Nota tras reconexión', 'Enviada solo cuando CORE está en línea');
     await waitFor(
-      () =>
-        coreManager.getSnapshot().items.some((i) => i.title === 'Nota offline') &&
-        coreManager.getSnapshot().items.some((i) => i.title === 'documento.pdf') &&
-        movManager.getSnapshot().items.every((i) => i.syncStatus === 'synced'),
-      6000,
-      'Envío tras acción explícita Reintentar'
+      () => coreManager.getSnapshot().items.some((i) => i.title === 'Nota tras reconexión'),
+      4000,
+      'El usuario vuelve a capturar la nota con CORE conectado'
     );
-    assert(true, 'Cola pendiente enviada únicamente tras pulsar Reintentar al reconectarse VEL CORE');
+    assert(
+      movManager.getSnapshot().items.length === 0,
+      'La nueva nota queda en CORE y no permanece almacenada en MÓVIL'
+    );
 
     // Verificar cero datos de archivos/notas en Firestore o disco del Relay
     const cloudDump = JSON.stringify({
