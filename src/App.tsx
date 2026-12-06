@@ -1032,7 +1032,7 @@ export function App() {
           return { ok: true };
         }
       }
-      setActionNotice('Registro de llamada guardado en VEL y listo para transferir al CORE.');
+      setActionNotice('Enviando registro de llamada a VEL CORE.');
       setTimeout(() => setActionNotice(null), 4000);
       return { ok: true };
     } catch (err: any) {
@@ -1379,7 +1379,7 @@ export function App() {
                     VEL MÓVIL — Teléfono diario (contigo)
                   </span>
                   <span className="text-xs text-[#CBD5E1] block leading-relaxed">
-                    Envía tus fotos, archivos y notas a tu VEL CORE. Tú decides si los borras de aquí o los conservas.
+                    Envía fotos, archivos y notas a tu VEL CORE. MÓVIL elimina el contenido temporal cuando CORE confirma su recepción.
                   </span>
                 </div>
               </button>
@@ -1769,7 +1769,7 @@ export function App() {
                       {isPreviewRelayBlocked
                         ? 'Vista previa — Relay de producción deshabilitado'
                         : connectionDisplay.code === 'SIN_CONEXION'
-                        ? 'SIN CONEXIÓN — guardado localmente hasta que decidas reintentar'
+                        ? 'SIN CONEXIÓN — no se guardan datos en MÓVIL'
                         : connectionDisplay.code === 'CONECTANDO'
                         ? 'CONECTANDO con el servidor VEL...'
                         : connectionDisplay.code === 'ESTADO_DESCONOCIDO'
@@ -1801,7 +1801,7 @@ export function App() {
                           .
                         </>
                       ) : isMovil ? (
-                        'Los elementos pendientes permanecen aquí hasta que toques Reintentar.'
+                        'Si CORE no está conectado, VEL no conserva el contenido en MÓVIL. Vuelve a seleccionarlo cuando ambos teléfonos estén conectados.'
                       ) : (
                         `${transferSnap.stats.itemCount} respaldo(s) guardados en este teléfono`
                       )}
@@ -2074,8 +2074,8 @@ export function App() {
                                   : item.syncStatus === 'error'
                                   ? 'Error al enviar'
                                   : isPeerOnline
-                                  ? 'Pendiente — toca Reintentar para enviar'
-                                  : 'SIN CONEXIÓN — guardado localmente'}
+                                  ? 'Envío no confirmado — vuelve a seleccionar el contenido'
+                                  : 'SIN CONEXIÓN — no se guarda contenido en MÓVIL'}
                               </span>
                               {!isRevoked && (
                                 <button
