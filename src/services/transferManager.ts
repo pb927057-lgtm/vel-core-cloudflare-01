@@ -830,7 +830,10 @@ export class VelTransferManager {
   }
 
   private async handleIncomingRelayData(senderId: string, payload: RelayDataPayload): Promise<void> {
+    // MÓVIL solo recibe confirmaciones de sus propios envíos. Nunca debe
+    // persistir contenido entrante, aunque el Relay lo enrute desde otro par.
     if (payload.kind === 'item_ack') {
+      if (this.role !== 'TERMINAL') return;
       const waiter = this.itemAckWaiters.get(payload.itemId);
       if (waiter) {
         clearTimeout(waiter.timer);
@@ -842,6 +845,15 @@ export class VelTransferManager {
           rejectedByPeer: !payload.ok
         });
       }
+      return;
+    }
+
+    if (this.role !== 'CORE') {
+      this.emitTransferError(
+        payload.itemId,
+        'VEL MÓVIL rechazó contenido entrante. Los datos personales solo se reciben y conservan en VEL CORE.',
+        'Contenido entrante rechazado'
+      );
       return;
     }
 
