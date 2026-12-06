@@ -155,6 +155,14 @@ function createMemoryDeviceStore(initialSub?: SuscriptorAdminRecord): DeviceTran
       const s = subs.get(uid);
       if (s) subs.set(uid, { ...s, ...patch });
     },
+    async deleteSubscriberEmail(uid) {
+      const s = subs.get(uid);
+      if (s) {
+        const clean = { ...s };
+        delete clean.email;
+        subs.set(uid, clean);
+      }
+    },
     async listDevicesBySubscriptionUid(subscriptionUid) {
       return Array.from(devices.values())
         .filter((d) => d.subscriptionUid === subscriptionUid)
@@ -1174,6 +1182,8 @@ async function main() {
     );
     assert.equal(altaRes.status, 201);
     assert.equal(altaRes.headers.get('access-control-allow-origin'), 'https://proyecto-vel.blogspot.com');
+    const registeredSubscriber = await store.getSubscriber?.('USR_UNICO_1');
+    assert.equal(registeredSubscriber?.email, undefined, 'Firestore no debe conservar el correo del titular');
 
     await handleRegisterDevice(
       {
