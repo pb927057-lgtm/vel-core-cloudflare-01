@@ -676,6 +676,64 @@ async function main() {
     assert.equal(approvedBind.status, 200);
     assert.equal((await approvedBind.json()).device.subscriptionUid, pendingUid);
 
+    // Un pase canjeado no puede volver a utilizarse en otro intento.
+    const noLedgerStore: DeviceTransactionStore = {
+      ...pendingStore,
+      runTransaction: async (fn: any) =>
+        pendingStore.runTransaction((ctx: any) =>
+          fn({
+            ...ctx,
+            getConsumedSubscriptionPass: undefined,
+            createConsumedSubscriptionPass: undefined
+          })
+        )
+    };
+    const unavailableLedgerBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-CORE-998877665544',
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => noLedgerStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(unavailableLedgerBind.status, 503);
+    assert.equal((await unavailableLedgerBind.json()).code, 'SUBSCRIPTION_PASS_LEDGER_UNAVAILABLE');
+
+    const duplicateBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-CORE-998877665544',
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => pendingStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(duplicateBind.status, 403);
+    assert.equal((await duplicateBind.json()).code, 'PASS_ALREADY_USED');
+
     // Emparejamiento atómico con SAS verificado
     const pairRes = await handlePairingConfirm(
       {
