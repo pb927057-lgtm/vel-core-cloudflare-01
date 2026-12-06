@@ -1123,7 +1123,7 @@ async function main() {
     assert.ok(location.startsWith('https://proyecto-vel.pages.dev/?vel_pass='));
   });
 
-  await runCheck('10. /api/account (Alta, bloqueo anónimo, vinculación con commercialIdToken y Baja con propagación)', async () => {
+  await runCheck('10. /api/account (Alta, bloqueo anónimo, CORE y MÓVIL bajo una cuenta y Baja con propagación)', async () => {
     const store = createMemoryDeviceStore();
     const coreKeys = await generateDeviceSpkiAndFingerprint();
     const now = new Date('2026-11-25T10:00:00.000Z');
@@ -1226,6 +1226,90 @@ async function main() {
     );
     assert.equal(bindRes.status, 200);
     assert.equal((await bindRes.json()).device.subscriptionUid, 'USR_UNICO_1');
+
+    // El segundo teléfono conserva su propia identidad técnica, pero usa la misma
+    // cuenta comercial. No necesita reutilizar el pase de activación del primer móvil.
+    const terminalKeys = await generateDeviceSpkiAndFingerprint();
+    const terminalRegister = await handleRegisterDevice(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/register-device', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer dev-tok-2', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deviceId: 'VEL-MOV-112233445566',
+            role: 'TERMINAL',
+            publicKeySpkiBase64: terminalKeys.spkiBase64,
+            signingPublicKeySpkiBase64: terminalKeys.signingSpkiBase64,
+            fingerprint: terminalKeys.fingerprint
+          })
+        }),
+        env: {}
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'ANON_DEV_2', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(terminalRegister.status, 201);
+
+    const terminalBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer dev-tok-2', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-MOV-112233445566',
+            commercialIdToken: 'commercial-email-tok'
+          })
+        }),
+        env: {}
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'ANON_DEV_2', email: '', claims: {} }),
+        verifyCommercialToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNICO_1',
+          email: 'unico@vel.test',
+          claims: { firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(terminalBind.status, 200);
+    assert.equal((await terminalBind.json()).device.subscriptionUid, 'USR_UNICO_1');
+
+    const accountDevicesRes = await handleAccountRequest(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/account', {
+          method: 'GET',
+          headers: { Origin: 'https://proyecto-vel.blogspot.com', Authorization: 'Bearer email-tok' }
+        }),
+        env: {}
+      },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNICO_1',
+          email: 'unico@vel.test',
+          claims: { firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(accountDevicesRes.status, 200);
+    const accountDevicesBody = await accountDevicesRes.json();
+    assert.equal(accountDevicesBody.devices.length, 2);
+    assert.deepEqual(
+      accountDevicesBody.devices.map((device: any) => device.deviceId).sort(),
+      ['VEL-CORE-AABBCCDDEEFF', 'VEL-MOV-112233445566']
+    );
 
     const bajaRes = await handleAccountRequest(
       {
