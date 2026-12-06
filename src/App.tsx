@@ -977,6 +977,8 @@ export function App() {
   };
 
   const handleDownloadDirect = async (summary: VelVaultItemSummary) => {
+    // MÓVIL no puede abrir ni exportar contenido personal; la custodia es de CORE.
+    if (isMovil) return;
     const full = await transferManagerRef.current?.getItemWithBlob(summary.id);
     if (!full) return;
     if (full.kind === 'note') {
