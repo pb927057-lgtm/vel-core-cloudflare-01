@@ -493,6 +493,7 @@ export class VelTransferManager {
     });
     await this.refresh();
     await this.enqueueSendItem(itemId);
+    this.transferFailures.delete(itemId);
   }
 
   /**
