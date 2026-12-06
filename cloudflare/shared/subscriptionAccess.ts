@@ -115,7 +115,7 @@ export function evaluateSubscriberAccess(
     reason:
       estado === 'pendiente_pago'
         ? 'Tu suscripción está pendiente de pago en Mercado Pago.'
-        : 'Tu suscripción mensual no está activa. Renueva 30 días en Blogger con Mercado Pago para reactivar el envío.'
+        : 'Tu suscripción mensual no está activa. Renueva para reactivar el envío entre tus teléfonos.'
   };
 }
 
@@ -473,7 +473,7 @@ export async function verifySubscriptionPass(
       return {
         valid: false,
         code: 'EXPIRED',
-        reason: 'El pase de activación expiró. Vuelve a abrir VEL desde Blogger.'
+        reason: 'El pase de activación expiró. Solicita un nuevo enlace de activación desde el portal de VEL.'
       };
     }
 
