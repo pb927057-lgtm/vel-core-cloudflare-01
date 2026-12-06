@@ -116,7 +116,6 @@ export async function defaultRecordPreferenceIntent(
       const prefRecord: PreferenciaPagoRecord = {
         preferenceId,
         uid,
-        email,
         amount: effectivePricing.monto,
         currencyId: effectivePricing.moneda,
         isHistoricalPrice: effectivePricing.isHistorical,
@@ -129,7 +128,6 @@ export async function defaultRecordPreferenceIntent(
 
     const basePatch: Record<string, any> = {
       uid,
-      email,
       modalidadComercial: 'manual_30d',
       mpPreferenceId: preferenceId,
       mpExternalReference: uid,
@@ -154,6 +152,13 @@ export async function defaultRecordPreferenceIntent(
       tx.setDocument(`suscriptores/${uid}`, basePatch, true);
     }
   });
+
+  // El correo se entrega directamente a Mercado Pago desde Firebase Auth,
+  // pero no se conserva en los documentos comerciales de Firestore.
+  await Promise.all([
+    client.deleteDocumentFields(`suscriptores/${uid}`, ['email']),
+    client.deleteDocumentFields(`preferencias_pago/${preferenceId}`, ['email'])
+  ]);
 }
 
 export async function handleCreatePreference(
