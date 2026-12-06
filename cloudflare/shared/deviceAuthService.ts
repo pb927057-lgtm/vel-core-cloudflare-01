@@ -88,7 +88,7 @@ export interface DeviceTransactionStore {
   updateSubscriberStatus?: (uid: string, patch: Partial<SuscriptorAdminRecord>) => Promise<void>;
   listDevicesBySubscriptionUid?: (subscriptionUid: string) => Promise<DeviceRecord[]>;
   hasAcceptedContract?: (uid: string, version: string) => Promise<boolean>;
-  deleteSubscriberEmail?: (uid: string) => Promise<void>;
+  deleteLegacyAccountEmails?: (uid: string) => Promise<void>;
 }
 
 export function isValidDeviceIdForRole(deviceId: string, role: DeviceRole): boolean {
@@ -1196,8 +1196,8 @@ export async function ensureSubscriberAccountAtomic(
     };
   });
 
-  if (outcome.ok && store.deleteSubscriberEmail) {
-    await store.deleteSubscriberEmail(cleanUid);
+  if (outcome.ok && store.deleteLegacyAccountEmails) {
+    await store.deleteLegacyAccountEmails(cleanUid);
   }
 
   return outcome;
@@ -1425,8 +1425,23 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
     async updateSubscriberStatus(uid: string, patch: Partial<SuscriptorAdminRecord>): Promise<void> {
       await client.updateDocument(`suscriptores/${uid}`, patch);
     },
-    async deleteSubscriberEmail(uid: string): Promise<void> {
+    async deleteLegacyAccountEmails(uid: string): Promise<void> {
       await client.deleteDocumentFields(`suscriptores/${uid}`, ['email']);
+      const preferences = await client.runQuery<Record<string, any>>('', {
+        from: [{ collectionId: 'preferencias_pago' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'uid' },
+            op: 'EQUAL',
+            value: { stringValue: uid }
+          }
+        }
+      });
+      await Promise.all(
+        preferences.map((preference) =>
+          client.deleteDocumentFields(`preferencias_pago/${preference.id}`, ['email'])
+        )
+      );
     },
     async listDevicesBySubscriptionUid(subscriptionUid: string): Promise<DeviceRecord[]> {
       const rows = await client.runQuery<DeviceRecord>('', {
