@@ -298,6 +298,10 @@ export class VelLocalStore {
     await this.storage.deleteIncomingChunksByItemId(itemId).catch(() => 0);
   }
 
+  async clearIncomingChunks(): Promise<void> {
+    await this.storage.clearIncomingChunks?.();
+  }
+
   async getStats(): Promise<LocalStorageStats> {
     const items = await this.storage.getAllItems();
     const totalBytes = items.reduce((acc, item) => acc + (item.sizeBytes || 0), 0);
