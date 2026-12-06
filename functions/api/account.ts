@@ -370,7 +370,7 @@ export async function handleAccountRequest(
         store,
         {
           uid: tokenCheck.uid,
-          email: tokenCheck.email || String(body.email || '')
+          email: tokenCheck.email || ''
         },
         now
       );
