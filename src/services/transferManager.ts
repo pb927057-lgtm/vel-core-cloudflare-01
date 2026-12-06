@@ -96,8 +96,8 @@ export class VelTransferManager {
       await this.handleIncomingRelayData(msg.senderId, msg.payload);
     });
 
-    // No enviar automáticamente elementos pendientes al reconectar; los elementos
-    // quedan guardados localmente hasta que el usuario toque Reintentar.
+    // Los datos de MÓVIL no se conservan como cola persistente ni se reenvían
+    // automáticamente después de una interrupción.
     this.unsubscribeRelay = this.relayClient.subscribe((snap) => {
       if (snap.connectionState === 'REVOKED' || snap.identity?.registrationStatus === 'revoked') {
         for (const [itemId, waiter] of this.itemAckWaiters.entries()) {
@@ -214,11 +214,12 @@ export class VelTransferManager {
       );
       if (interrupted.length > 0) {
         for (const it of interrupted) {
-          await this.store.updateItemStatus(it.id, {
-            syncStatus: 'pending',
-            progressPercent: 0,
-            errorMessage: 'ESTADO DESCONOCIDO: envío previo interrumpido sin confirmación. Toca Reintentar.'
-          });
+          await this.store.deleteItem(it.id);
+          this.emitTransferError(
+            it.id,
+            'Estado desconocido: CORE no confirmó la recepción antes de interrumpirse el envío. Por seguridad, VEL no conservó el contenido en MÓVIL. Vuelve a seleccionarlo para enviarlo.',
+            it.title
+          );
         }
         items = await this.store.listItems();
       }
@@ -248,7 +249,7 @@ export class VelTransferManager {
     if (!sub) {
       return {
         ok: false,
-        reason: 'Suscripción aún sin verificar con el servidor — guardado localmente. Toca Reintentar.'
+        reason: 'Suscripción aún sin verificar con el servidor. No se guardará contenido en MÓVIL.'
       };
     }
     if (sub.verification === 'unavailable' || sub.estado === 'desconocido') {
@@ -256,7 +257,7 @@ export class VelTransferManager {
         ok: false,
         reason:
           sub.reason ||
-          'ESTADO DESCONOCIDO: no se pudo verificar la suscripción con el servidor. Guardado localmente.'
+          'ESTADO DESCONOCIDO: no se pudo verificar la suscripción con el servidor. No se guardará contenido en MÓVIL.'
       };
     }
     if (!sub.active) {
@@ -265,7 +266,7 @@ export class VelTransferManager {
           ok: false,
           reason:
             sub.reason ||
-            'Conflicto de cuenta entre CORE y MÓVIL — guardado localmente. Toca Reintentar.'
+            'Conflicto de cuenta entre CORE y MÓVIL. No se guardará contenido en MÓVIL.'
         };
       }
       if (!sub.linked || sub.estado === 'sin_vincular') {
@@ -273,7 +274,7 @@ export class VelTransferManager {
           ok: false,
           reason:
             sub.reason ||
-            'Suscripción activa requerida para enviar — guardado localmente. Actívala y toca Reintentar.'
+            'Suscripción activa requerida para enviar. No se guardará contenido en MÓVIL.'
         };
       }
       if (sub.estado === 'pendiente_pago') {
@@ -281,7 +282,7 @@ export class VelTransferManager {
           ok: false,
           reason:
             sub.reason ||
-            'Pago pendiente de acreditación — guardado localmente. Toca Reintentar cuando se confirme.'
+            'Pago pendiente de acreditación. No se guardará contenido en MÓVIL.'
         };
       }
       if (sub.estado === 'suspendido' || sub.estado === 'cancelado') {
@@ -289,19 +290,19 @@ export class VelTransferManager {
           ok: false,
           reason:
             sub.reason ||
-            'Suscripción no activa — envío pausado. Guardado localmente.'
+            'Suscripción no activa. No se guardará contenido en MÓVIL.'
         };
       }
       return {
         ok: false,
-        reason: sub.reason || 'Suscripción vencida — envío pausado. Guardado localmente.'
+        reason: sub.reason || 'Suscripción vencida. No se guardará contenido en MÓVIL.'
       };
     }
 
     if (snap.connectionState !== 'LINKED' || !snap.peerOnline) {
       return {
         ok: false,
-        reason: 'Sin conexión — guardado localmente. Toca Reintentar para enviarlo.'
+        reason: 'Sin conexión con VEL CORE. No se guardará contenido en MÓVIL.'
       };
     }
     return { ok: true };
@@ -329,20 +330,18 @@ export class VelTransferManager {
   }
 
   public async addNote(title: string, textContent: string): Promise<void> {
-    const record = await this.store.saveNote(this.role, title, textContent);
     if (this.role === 'TERMINAL') {
       const check = this.canSendImmediatelyNow();
       if (!check.ok) {
-        await this.store.updateItemStatus(record.id, {
-          syncStatus: check.revoked ? 'error' : 'pending',
-          progressPercent: 0,
-          errorMessage: check.reason
-        });
-        await this.refresh();
-        return;
+        throw new Error(
+          `${check.reason || 'No hay conexión segura con VEL CORE.'} El contenido no se guardó en MÓVIL. Vuelve a capturarlo cuando ambos teléfonos estén conectados.`
+        );
       }
+    }
+    const record = await this.store.saveNote(this.role, title, textContent);
+    if (this.role === 'TERMINAL') {
       await this.refresh();
-      void this.enqueueSendItem(record.id);
+      await this.enqueueSendItem(record.id);
       return;
     }
     await this.refresh();
@@ -355,21 +354,22 @@ export class VelTransferManager {
     const savedIds: string[] = [];
     const errors: string[] = [];
     const check = this.role === 'TERMINAL' ? this.canSendImmediatelyNow() : { ok: false };
+    if (this.role === 'TERMINAL' && !check.ok) {
+      const reason = check.reason || 'No hay conexión segura con VEL CORE.';
+      return {
+        saved: 0,
+        errors: files.map((file) =>
+          `${file.name}: ${reason} El archivo no se guardó en MÓVIL. Vuelve a seleccionarlo cuando ambos teléfonos estén conectados.`
+        )
+      };
+    }
 
     for (const file of files) {
       try {
         const rec = await this.store.saveLocalFile(this.role, file);
         saved++;
         if (this.role === 'TERMINAL') {
-          if (!check.ok) {
-            await this.store.updateItemStatus(rec.id, {
-              syncStatus: check.revoked ? 'error' : 'pending',
-              progressPercent: 0,
-              errorMessage: check.reason
-            });
-          } else {
-            savedIds.push(rec.id);
-          }
+          savedIds.push(rec.id);
         }
       } catch (err: any) {
         errors.push(err?.message || `No se pudo guardar ${file.name}`);
@@ -397,11 +397,8 @@ export class VelTransferManager {
 
     const check = this.canSendImmediatelyNow();
     if (!check.ok) {
-      await this.store.updateItemStatus(itemId, {
-        syncStatus: check.revoked ? 'error' : 'pending',
-        progressPercent: 0,
-        errorMessage: check.reason
-      });
+      await this.store.deleteItem(itemId);
+      this.emitTransferError(itemId, check.reason || 'No hay conexión segura con VEL CORE.');
       await this.refresh();
       return;
     }
@@ -531,17 +528,23 @@ export class VelTransferManager {
     };
   }
 
+  private async discardUnconfirmedTerminalItem(itemId: string, error: string, title?: string): Promise<void> {
+    await this.store.deleteItem(itemId);
+    this.emitTransferError(itemId, error, title);
+    await this.refresh();
+  }
+
   private async sendSingleItemToCore(itemId: string): Promise<void> {
     const record = await this.store.getItem(itemId);
     if (!record || record.syncStatus === 'synced') return;
 
     const preCheck = this.canSendImmediatelyNow();
     if (!preCheck.ok) {
-      await this.store.updateItemStatus(itemId, {
-        syncStatus: preCheck.revoked ? 'error' : 'pending',
-        progressPercent: 0,
-        errorMessage: preCheck.reason
-      });
+      await this.discardUnconfirmedTerminalItem(
+        itemId,
+        `${preCheck.reason || 'No se pudo confirmar la conexión con VEL CORE.'} El contenido se descartó de MÓVIL; vuelve a seleccionarlo cuando sea posible.`,
+        record.title
+      );
       return;
     }
 
@@ -569,28 +572,25 @@ export class VelTransferManager {
           this.itemAckWaiters.delete(itemId);
         }
         const outcome = this.classifyRouteFailure(route.reason, route.error);
-        await this.store.updateItemStatus(itemId, {
-          syncStatus: outcome.syncStatus,
-          progressPercent: 0,
-          errorMessage: outcome.message
-        });
+        await this.discardUnconfirmedTerminalItem(
+          itemId,
+          `${outcome.message} El contenido se descartó de MÓVIL; vuelve a seleccionarlo.`,
+          record.title
+        );
         return;
       }
 
       const ack = await ackPromise;
       if (ack.ok) {
-        await this.store.updateItemStatus(itemId, {
-          syncStatus: 'synced',
-          progressPercent: 100,
-          syncedAt: ack.confirmedAt || Date.now(),
-          errorMessage: undefined
-        });
+        // La confirmación de CORE permite eliminar inmediatamente la copia temporal de MÓVIL.
+        await this.store.deleteItem(itemId);
+        await this.refresh();
       } else {
-        await this.store.updateItemStatus(itemId, {
-          syncStatus: ack.revoked || ack.rejectedByPeer ? 'error' : 'pending',
-          progressPercent: 0,
-          errorMessage: ack.error || 'ESTADO DESCONOCIDO: no se pudo confirmar en VEL CORE. Toca Reintentar.'
-        });
+        await this.discardUnconfirmedTerminalItem(
+          itemId,
+          ack.error || 'CORE no confirmó la recepción. El contenido se descartó de MÓVIL; vuelve a seleccionarlo.',
+          record.title
+        );
       }
       return;
     }
@@ -598,10 +598,11 @@ export class VelTransferManager {
     // Envío de archivo binario en bloques de 128 KB con verificación SHA-256
     const blob = record.blob;
     if (!blob) {
-      await this.store.updateItemStatus(itemId, {
-        syncStatus: 'error',
-        errorMessage: 'No se encontró el archivo local en este teléfono.'
-      });
+      await this.discardUnconfirmedTerminalItem(
+        itemId,
+        'No se encontró el archivo temporal en MÓVIL. Vuelve a seleccionarlo.',
+        record.title
+      );
       return;
     }
 
@@ -610,12 +611,7 @@ export class VelTransferManager {
       fileSha256Hex = await hashBlobIncremental(blob, VEL_CHUNK_SIZE_BYTES);
     } catch (err: any) {
       const errMsg = err?.message || 'No se pudo calcular la huella SHA-256 del archivo.';
-      await this.store.updateItemStatus(itemId, {
-        syncStatus: 'error',
-        progressPercent: 0,
-        errorMessage: errMsg
-      });
-      this.emitTransferError(itemId, errMsg, record.title);
+      await this.discardUnconfirmedTerminalItem(itemId, errMsg, record.title);
       return;
     }
 
@@ -637,21 +633,21 @@ export class VelTransferManager {
 
     if (!startRes.routed) {
       const outcome = this.classifyRouteFailure(startRes.reason, startRes.error);
-      await this.store.updateItemStatus(itemId, {
-        syncStatus: outcome.syncStatus,
-        progressPercent: 0,
-        errorMessage: outcome.message
-      });
+      await this.discardUnconfirmedTerminalItem(
+        itemId,
+        `${outcome.message} El contenido se descartó de MÓVIL; vuelve a seleccionarlo.`,
+        record.title
+      );
       return;
     }
 
     for (let i = 0; i < totalChunks; i++) {
       if (this.isDeviceRevokedNow()) {
-        await this.store.updateItemStatus(itemId, {
-          syncStatus: 'error',
-          progressPercent: 0,
-          errorMessage: 'Dispositivo revocado: transferencia detenida.'
-        });
+        await this.discardUnconfirmedTerminalItem(
+          itemId,
+          'Dispositivo revocado: transferencia detenida y contenido descartado de MÓVIL.',
+          record.title
+        );
         return;
       }
 
@@ -708,31 +704,25 @@ export class VelTransferManager {
         this.itemAckWaiters.delete(itemId);
       }
       const outcome = this.classifyRouteFailure(endRes.reason, endRes.error);
-      await this.store.updateItemStatus(itemId, {
-        syncStatus: outcome.syncStatus,
-        progressPercent: 0,
-        errorMessage: outcome.message
-      });
+      await this.discardUnconfirmedTerminalItem(
+        itemId,
+        `${outcome.message} El contenido se descartó de MÓVIL; vuelve a seleccionarlo.`,
+        record.title
+      );
       return;
     }
 
     const ack = await ackPromise;
     if (ack.ok) {
-      await this.store.updateItemStatus(itemId, {
-        syncStatus: 'synced',
-        progressPercent: 100,
-        syncedAt: ack.confirmedAt || Date.now(),
-        errorMessage: undefined
-      });
+      // El archivo queda bajo custodia de CORE; se elimina su copia temporal en MÓVIL.
+      await this.store.deleteItem(itemId);
+      await this.refresh();
     } else {
-      await this.store.updateItemStatus(itemId, {
-        syncStatus: ack.revoked || ack.rejectedByPeer ? 'error' : 'pending',
-        progressPercent: 0,
-        errorMessage: ack.error || 'ESTADO DESCONOCIDO: no se pudo confirmar el guardado en VEL CORE. Toca Reintentar.'
-      });
-      if (ack.rejectedByPeer && ack.error) {
-        this.emitTransferError(itemId, ack.error, record.title);
-      }
+      await this.discardUnconfirmedTerminalItem(
+        itemId,
+        ack.error || 'CORE no confirmó el guardado. El contenido se descartó de MÓVIL; vuelve a seleccionarlo.',
+        record.title
+      );
     }
   }
 
