@@ -17,5 +17,7 @@
       "head_sampling_rate": 1
     }
   },
+  // Branch previews stay isolated; configure any required preview secrets in Cloudflare,
+  // never in this version-controlled file.
   "previews": {}
 }
