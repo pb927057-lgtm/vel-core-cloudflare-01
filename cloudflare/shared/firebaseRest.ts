@@ -986,6 +986,30 @@ export class FirestoreRestClient {
     }
   }
 
+  async deleteDocumentFields(relativePath: string, fieldPaths: string[]): Promise<void> {
+    const clean = this.normalizeRelativePath(relativePath);
+    const uniqueFields = Array.from(
+      new Set(fieldPaths.map((field) => String(field || '').trim()).filter(Boolean))
+    );
+    if (uniqueFields.length === 0) return;
+
+    const params = new URLSearchParams();
+    params.set('currentDocument.exists', 'true');
+    for (const field of uniqueFields) {
+      params.append('updateMask.fieldPaths', escapeFieldPath(field));
+    }
+
+    const url = `${this.documentsBaseUrl}/${clean}?${params.toString()}`;
+    const { status, data } = await this.requestJson(url, {
+      method: 'PATCH',
+      body: JSON.stringify({ fields: {} })
+    });
+
+    if (status < 200 || status >= 300) {
+      throw new Error(data?.error?.message || `Error Firestore DELETE FIELDS ${clean} (HTTP ${status})`);
+    }
+  }
+
   async addDocument(collectionRelativePath: string, docData: Record<string, any>): Promise<string> {
     const clean = this.normalizeRelativePath(collectionRelativePath);
     const url = `${this.documentsBaseUrl}/${clean}`;
