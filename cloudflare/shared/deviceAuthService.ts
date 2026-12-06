@@ -78,7 +78,6 @@ export interface DeviceTransactionContext {
   getConsumedSubscriptionPass?: (passId: string) => Promise<ConsumedSubscriptionPassRecord | null>;
   createConsumedSubscriptionPass?: (record: ConsumedSubscriptionPassRecord) => void;
   getSubscriberInTx?: (uid: string) => Promise<SuscriptorAdminRecord | null>;
-  findSubscribersByEmailInTx?: (normalizedEmail: string) => Promise<SuscriptorAdminRecord[]>;
   setSubscriberInTx?: (uid: string, record: Partial<SuscriptorAdminRecord>, merge?: boolean) => void;
   findDevicesBySubscriptionUidInTx?: (subscriptionUid: string) => Promise<DeviceRecord[]>;
 }
@@ -1394,19 +1393,6 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
           },
           async getSubscriberInTx(uid: string): Promise<SuscriptorAdminRecord | null> {
             return tx.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
-          },
-          async findSubscribersByEmailInTx(normalizedEmail: string): Promise<SuscriptorAdminRecord[]> {
-            const rows = await tx.runQuery<SuscriptorAdminRecord>('', {
-              from: [{ collectionId: 'suscriptores' }],
-              where: {
-                fieldFilter: {
-                  field: { fieldPath: 'email' },
-                  op: 'EQUAL',
-                  value: { stringValue: normalizedEmail }
-                }
-              }
-            });
-            return rows.map((r) => r.data);
           },
           setSubscriberInTx(
             uid: string,
