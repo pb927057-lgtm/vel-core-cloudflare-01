@@ -260,6 +260,16 @@ export async function registerDeviceAtomic(
     }
 
     if (cleanSubUid && subscriptionPassInfo) {
+      // La protección contra reutilización depende de un registro transaccional.
+      // Nunca registrar un dispositivo con pase si el almacén no puede comprobarlo y consumirlo.
+      if (!ctx.getConsumedSubscriptionPass || !ctx.createConsumedSubscriptionPass) {
+        return {
+          ok: false,
+          statusCode: 503,
+          code: 'SUBSCRIPTION_PASS_LEDGER_UNAVAILABLE',
+          reason: 'No está disponible el registro seguro de pases. Reintenta más tarde.'
+        };
+      }
       const passId = String(subscriptionPassInfo.jti || '').trim();
       if (!passId) {
         return {
@@ -269,16 +279,14 @@ export async function registerDeviceAtomic(
           reason: 'El pase de activación carece de identificador único.'
         };
       }
-      if (ctx.getConsumedSubscriptionPass) {
-        const consumed = await ctx.getConsumedSubscriptionPass(passId);
-        if (consumed) {
-          return {
-            ok: false,
-            statusCode: 403,
-            code: 'PASS_ALREADY_USED',
-            reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
-          };
-        }
+      const consumed = await ctx.getConsumedSubscriptionPass(passId);
+      if (consumed) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'PASS_ALREADY_USED',
+          reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
+        };
       }
     }
 
@@ -509,6 +517,14 @@ export async function bindDeviceSubscriptionAtomic(
         };
       }
 
+      if (!ctx.getConsumedSubscriptionPass || !ctx.createConsumedSubscriptionPass) {
+        return {
+          ok: false,
+          statusCode: 503,
+          code: 'SUBSCRIPTION_PASS_LEDGER_UNAVAILABLE',
+          reason: 'No está disponible el registro seguro de pases. Reintenta más tarde.'
+        };
+      }
       const passId = String(subscriptionPassInfo.jti || '').trim();
       if (!passId) {
         return {
@@ -518,16 +534,14 @@ export async function bindDeviceSubscriptionAtomic(
           reason: 'El pase de activación carece de identificador único.'
         };
       }
-      if (ctx.getConsumedSubscriptionPass) {
-        const consumed = await ctx.getConsumedSubscriptionPass(passId);
-        if (consumed) {
-          return {
-            ok: false,
-            statusCode: 403,
-            code: 'PASS_ALREADY_USED',
-            reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
-          };
-        }
+      const consumed = await ctx.getConsumedSubscriptionPass(passId);
+      if (consumed) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'PASS_ALREADY_USED',
+          reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
+        };
       }
     }
 
