@@ -248,7 +248,7 @@ export const CallRecordModal: React.FC<CallRecordModalProps> = ({
       if (!res.ok) {
         setFeedback({
           type: 'error',
-          message: res.error || 'No se pudo guardar el registro en VEL.'
+          message: res.error || 'No se pudo enviar el registro a VEL CORE.'
         });
         return;
       }
@@ -633,7 +633,7 @@ export const CallRecordModal: React.FC<CallRecordModalProps> = ({
           >
             <CheckCircle className="w-4 h-4" />
             <span>
-              {isSaving ? 'Guardando y cifrando...' : 'Guardar registro y enviar al CORE'}
+              {isSaving ? 'Enviando y cifrando...' : 'Enviar registro al CORE'}
             </span>
           </button>
         </form>
