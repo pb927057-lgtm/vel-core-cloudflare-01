@@ -38,10 +38,14 @@ function assert(condition: boolean, label: string, detail?: string): void {
   }
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 8000, label = 'condición'): Promise<void> {
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 8000,
+  label = 'condición'
+): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    if (predicate()) return;
+    if (await predicate()) return;
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error(`Timeout (${timeoutMs}ms) esperando: ${label}`);
