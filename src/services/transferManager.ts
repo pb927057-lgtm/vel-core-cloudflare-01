@@ -2,13 +2,19 @@ import {
   DeviceRole,
   RelayDataPayload,
   VelItemKind,
+  VelVaultItemRecord,
   VelVaultItemSummary
 } from '../contracts/velContracts';
 import { arrayBufferToBase64, base64ToUint8Array } from '../crypto/deviceCrypto';
 import { hashBlobIncremental, toExactArrayBuffer } from '../crypto/fileHash';
 import {
   LocalStorageStats,
+  MAX_VEL_FILE_BYTES,
   VEL_CHUNK_SIZE_BYTES,
+  classifyFileKind,
+  formatBytesHuman,
+  generateItemId,
+  toItemSummary,
   velLocalStore,
   VelLocalStore
 } from '../db/velLocalStore';
@@ -49,6 +55,9 @@ export class VelTransferManager {
   private role: DeviceRole;
 
   private items: VelVaultItemSummary[] = [];
+  // En MÓVIL el contenido saliente vive solo en RAM durante la transferencia.
+  // Nunca se escribe en IndexedDB; CORE sí persiste los elementos al recibirlos.
+  private transientItems = new Map<string, VelVaultItemRecord>();
   private stats: LocalStorageStats = {
     itemCount: 0,
     totalBytes: 0,
@@ -224,8 +233,10 @@ export class VelTransferManager {
         items = await this.store.listItems();
       }
     }
+    const transientSummaries = Array.from(this.transientItems.values()).map(toItemSummary);
+    const combined = [...transientSummaries, ...items].sort((a, b) => b.createdAt - a.createdAt);
     const stats = await this.store.getStats();
-    this.items = items;
+    this.items = combined;
     this.stats = stats;
     this.emit();
   }
@@ -346,13 +357,29 @@ export class VelTransferManager {
           `${check.reason || 'No hay conexión segura con VEL CORE.'} El contenido no se guardó en MÓVIL. Vuelve a capturarlo cuando ambos teléfonos estén conectados.`
         );
       }
-    }
-    const record = await this.store.saveNote(this.role, title, textContent);
-    if (this.role === 'TERMINAL') {
+      const cleanText = String(textContent || '').trim();
+      const cleanTitle = String(title || '').trim() || 'Nota rápida';
+      if (!cleanText) throw new Error('Escribe algún texto antes de enviar la nota.');
+      const now = Date.now();
+      const record: VelVaultItemRecord = {
+        id: generateItemId('NOTE'),
+        ownerRole: 'TERMINAL',
+        kind: 'note',
+        title: cleanTitle,
+        textContent: cleanText,
+        mimeType: 'text/plain;charset=utf-8',
+        sizeBytes: new TextEncoder().encode(cleanText).byteLength,
+        syncStatus: 'pending',
+        progressPercent: 0,
+        createdAt: now,
+        updatedAt: now
+      };
+      this.transientItems.set(record.id, record);
       await this.refresh();
       await this.enqueueSendItem(record.id);
       return;
     }
+    await this.store.saveNote(this.role, title, textContent);
     await this.refresh();
   }
 
@@ -375,13 +402,36 @@ export class VelTransferManager {
 
     for (const file of files) {
       try {
-        const rec = await this.store.saveLocalFile(this.role, file);
-        saved++;
         if (this.role === 'TERMINAL') {
+          const cleanName = String(file.name || '').trim() || 'archivo';
+          const size = Number.isFinite(file.size) ? file.size : file.blob.size;
+          if (size <= 0) throw new Error(`El archivo "${cleanName}" está vacío.`);
+          if (size > MAX_VEL_FILE_BYTES) {
+            throw new Error(`El archivo "${cleanName}" supera el límite de ${formatBytesHuman(MAX_VEL_FILE_BYTES)}.`);
+          }
+          const mimeType = String(file.type || file.blob.type || 'application/octet-stream').trim();
+          const now = Date.now();
+          const rec: VelVaultItemRecord = {
+            id: generateItemId('FILE'),
+            ownerRole: 'TERMINAL',
+            kind: classifyFileKind(cleanName, mimeType),
+            title: cleanName,
+            mimeType,
+            sizeBytes: size,
+            blob: file.blob,
+            syncStatus: 'pending',
+            progressPercent: 0,
+            createdAt: now,
+            updatedAt: now
+          };
+          this.transientItems.set(rec.id, rec);
           savedIds.push(rec.id);
+        } else {
+          await this.store.saveLocalFile(this.role, file);
         }
+        saved++;
       } catch (err: any) {
-        errors.push(err?.message || `No se pudo guardar ${file.name}`);
+        errors.push(err?.message || `No se pudo preparar ${file.name}`);
       }
     }
     await this.refresh();
@@ -395,7 +445,7 @@ export class VelTransferManager {
 
   public async retryItem(itemId: string): Promise<void> {
     if (this.isDisposed || this.role !== 'TERMINAL') return;
-    const record = await this.store.getItem(itemId);
+    const record = this.transientItems.get(itemId) || (await this.store.getItem(itemId));
     if (!record || record.syncStatus === 'synced') {
       await this.refresh();
       return;
@@ -412,7 +462,7 @@ export class VelTransferManager {
       return;
     }
 
-    await this.store.updateItemStatus(itemId, {
+    await this.updateTerminalItemStatus(itemId, {
       syncStatus: 'pending',
       progressPercent: 0,
       errorMessage: undefined
@@ -425,12 +475,30 @@ export class VelTransferManager {
    * Elimina el elemento únicamente de este teléfono (en MÓVIL no borra la copia guardada en CORE).
    */
   public async deleteFromThisPhone(itemId: string): Promise<void> {
+    this.transientItems.delete(itemId);
     await this.store.deleteItem(itemId);
     await this.refresh();
   }
 
   public async getItemWithBlob(itemId: string) {
-    return this.store.getItem(itemId);
+    return this.transientItems.get(itemId) || this.store.getItem(itemId);
+  }
+
+  private async updateTerminalItemStatus(
+    itemId: string,
+    patch: Partial<Pick<VelVaultItemRecord, 'syncStatus' | 'progressPercent' | 'syncedAt' | 'errorMessage' | 'sha256Hex'>>
+  ): Promise<void> {
+    const transient = this.transientItems.get(itemId);
+    if (transient) {
+      this.transientItems.set(itemId, { ...transient, ...patch, updatedAt: Date.now() });
+      return;
+    }
+    await this.store.updateItemStatus(itemId, patch);
+  }
+
+  private async deleteTerminalItem(itemId: string): Promise<void> {
+    this.transientItems.delete(itemId);
+    await this.store.deleteItem(itemId);
   }
 
   private waitForItemAck(itemId: string, timeoutMs = 20_000) {
