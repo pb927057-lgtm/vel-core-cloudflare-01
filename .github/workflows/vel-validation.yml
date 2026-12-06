@@ -28,7 +28,8 @@ jobs:
       - name: PWA manifest and service worker validation
         run: |
           node --check public/sw.js
-          node -e "JSON.parse(require('fs').readFileSync('public/manifest.json', 'utf8'))"
+          node -e "const m = JSON.parse(require('fs').readFileSync('public/manifest.json', 'utf8')); if (m.share_target) throw new Error('Web Share Target must stay disabled on MÓVIL')"
+          if grep -q "handleShareTargetPost" public/sw.js; then echo "Share Target persistence handler must be removed"; exit 1; fi
       - name: Cloudflare API regression tests
         run: npx tsx test/test-cloudflare-functions.ts
       - name: CORE-only file transfer tests
