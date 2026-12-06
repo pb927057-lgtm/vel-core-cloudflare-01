@@ -29,6 +29,7 @@ jobs:
         run: |
           node --check public/sw.js
           node -e "const m = JSON.parse(require('fs').readFileSync('public/manifest.json', 'utf8')); if (m.share_target) throw new Error('Web Share Target must stay disabled on MÓVIL')"
+          node -e "const f = JSON.parse(require('fs').readFileSync('firebase.json', 'utf8')); if (f.firestore?.rules !== 'firestore.rules') throw new Error('Firestore rules must be registered in firebase.json')"
           if grep -q "handleShareTargetPost" public/sw.js; then echo "Share Target persistence handler must be removed"; exit 1; fi
       - name: Cloudflare API regression tests
         run: npx tsx test/test-cloudflare-functions.ts
