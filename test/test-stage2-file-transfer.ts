@@ -72,6 +72,7 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 function createMemoryUnifiedStorage(): VelUnifiedStorageAdapter & {
   items: Map<string, VelVaultItemRecord>;
   incomingChunks: Map<string, VelIncomingChunkRecord>;
+  legacyPersonalData: Map<string, string>;
 } {
   let identity: LocalDeviceIdentityRecord | null = null;
   const config = new Map<string, any>();
@@ -79,10 +80,17 @@ function createMemoryUnifiedStorage(): VelUnifiedStorageAdapter & {
   const linksMap = new Map<string, DeviceLinkRecord>();
   const items = new Map<string, VelVaultItemRecord>();
   const incomingChunks = new Map<string, VelIncomingChunkRecord>();
+  const legacyPersonalData = new Map<string, string>([
+    ['records', 'dato heredado'],
+    ['vault_files', 'archivo heredado'],
+    ['vault_chunks', 'fragmentos heredados'],
+    ['shared_inbox', 'bandeja heredada']
+  ]);
 
   return {
     items,
     incomingChunks,
+    legacyPersonalData,
     async getIdentity() {
       return identity;
     },
@@ -152,6 +160,9 @@ function createMemoryUnifiedStorage(): VelUnifiedStorageAdapter & {
     },
     async clearIncomingChunks() {
       incomingChunks.clear();
+    },
+    async clearLegacyPersonalStores() {
+      legacyPersonalData.clear();
     },
     async close() {}
   };
@@ -424,6 +435,7 @@ async function runTests() {
         (await movLocalStore.getItem(legacyMobileFile.id)) === null &&
         (await movLocalStore.getItem(legacyIncomingCoreCopy.id)) === null &&
         movStorage.incomingChunks.size === 0 &&
+        movStorage.legacyPersonalData.size === 0 &&
         legacyCleanupNotified &&
         movManager.getSnapshot().items.length === 0,
       3000,
@@ -433,8 +445,9 @@ async function runTests() {
       legacyCleanupNotified &&
         movManager.getSnapshot().items.length === 0 &&
         movStorage.items.size === 0 &&
-        movStorage.incomingChunks.size === 0,
-      'La migración elimina notas, archivos, copias entrantes y fragmentos heredados de MÓVIL'
+        movStorage.incomingChunks.size === 0 &&
+        movStorage.legacyPersonalData.size === 0,
+      'La migración elimina notas, archivos, copias entrantes, fragmentos y almacenes heredados de MÓVIL'
     );
     console.log('--- 1. Conexión y emparejamiento en 1 paso (código numérico) ---');
     coreClient.connect(wssUrl);
