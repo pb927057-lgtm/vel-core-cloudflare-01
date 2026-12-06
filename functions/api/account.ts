@@ -286,6 +286,10 @@ export async function handleAccountRequest(
           : Promise.resolve(false)
       ]);
 
+      if (subscriber && store.deleteSubscriberEmail) {
+        await store.deleteSubscriberEmail(tokenCheck.uid);
+      }
+
       const evaluation = evaluateSubscriberAccess(subscriber, now);
       if (
         subscriber &&
@@ -309,7 +313,7 @@ export async function handleAccountRequest(
           account: subscriber
             ? {
                 uid: subscriber.uid,
-                email: subscriber.email,
+                email: tokenCheck.email || '',
                 estado: evaluation.estado,
                 plan: subscriber.plan,
                 venceEl: subscriber.venceEl,
@@ -404,7 +408,7 @@ export async function handleAccountRequest(
           alreadyExisted: Boolean(outcome.alreadyExisted),
           account: {
             uid: outcome.subscriber.uid,
-            email: outcome.subscriber.email,
+            email: tokenCheck.email || '',
             estado: evaluation.estado,
             plan: outcome.subscriber.plan,
             venceEl: outcome.subscriber.venceEl,
