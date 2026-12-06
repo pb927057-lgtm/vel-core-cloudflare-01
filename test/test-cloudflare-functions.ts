@@ -1281,7 +1281,9 @@ async function main() {
       }
     );
     assert.equal(terminalBind.status, 200);
-    assert.equal((await terminalBind.json()).device.subscriptionUid, 'USR_UNICO_1');
+    const terminalBindBody = await terminalBind.json();
+    assert.equal(terminalBindBody.device.deviceId, 'VEL-MOV-112233445566');
+    assert.equal(terminalBindBody.device.subscriptionUid, 'USR_UNICO_1');
 
     const accountDevicesRes = await handleAccountRequest(
       {
