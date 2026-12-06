@@ -397,9 +397,11 @@ async function runTests() {
     role: 'CORE',
     store: coreLocalStore
   });
+  // La app puede crear el gestor antes de recuperar el rol persistido.
+  // Simulamos el arranque inicial como CORE y luego la detección de MÓVIL.
   const movManager = new VelTransferManager({
     relayClient: movClient,
-    role: 'TERMINAL',
+    role: 'CORE',
     store: movLocalStore
   });
   let legacyCleanupNotified = false;
@@ -410,6 +412,12 @@ async function runTests() {
   });
 
   try {
+    await waitFor(
+      () => movManager.getSnapshot().items.some((item) => item.id === legacyMobileNote.id),
+      3000,
+      'Carga inicial previa a resolver el rol persistido'
+    );
+    movManager.setRole('TERMINAL');
     await waitFor(
       async () =>
         (await movLocalStore.getItem(legacyMobileNote.id)) === null &&
