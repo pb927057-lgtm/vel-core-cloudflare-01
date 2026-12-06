@@ -968,6 +968,8 @@ export function App() {
   };
 
   const handleOpenItem = async (summary: VelVaultItemSummary) => {
+    // MÓVIL solo transmite; no abre, exporta ni comparte el contenido personal temporal.
+    if (isMovil) return;
     const full = await transferManagerRef.current?.getItemWithBlob(summary.id);
     if (full) {
       setPreviewItem(full);
