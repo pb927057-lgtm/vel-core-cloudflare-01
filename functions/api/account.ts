@@ -286,8 +286,8 @@ export async function handleAccountRequest(
           : Promise.resolve(false)
       ]);
 
-      if (subscriber && store.deleteSubscriberEmail) {
-        await store.deleteSubscriberEmail(tokenCheck.uid);
+      if (subscriber && store.deleteLegacyAccountEmails) {
+        await store.deleteLegacyAccountEmails(tokenCheck.uid);
       }
 
       const evaluation = evaluateSubscriberAccess(subscriber, now);
