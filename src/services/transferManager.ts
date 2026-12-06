@@ -319,6 +319,15 @@ export class VelTransferManager {
       this.emit();
       try {
         await this.sendSingleItemToCore(itemId);
+      } catch (err: any) {
+        const record = await this.store.getItem(itemId);
+        if (record) {
+          await this.discardUnconfirmedTerminalItem(
+            itemId,
+            err?.message || 'El envío no pudo completarse. El contenido se descartó de MÓVIL; vuelve a seleccionarlo.',
+            record.title
+          );
+        }
       } finally {
         this.inFlightItemIds.delete(itemId);
         this.isFlushing = this.inFlightItemIds.size > 0;
@@ -669,11 +678,11 @@ export class VelTransferManager {
 
       if (!chunkRes.routed) {
         const outcome = this.classifyRouteFailure(chunkRes.reason, chunkRes.error);
-        await this.store.updateItemStatus(itemId, {
-          syncStatus: outcome.syncStatus,
-          progressPercent: 0,
-          errorMessage: outcome.message
-        });
+        await this.discardUnconfirmedTerminalItem(
+          itemId,
+          `${outcome.message} El contenido se descartó de MÓVIL; vuelve a seleccionarlo.`,
+          record.title
+        );
         return;
       }
 
