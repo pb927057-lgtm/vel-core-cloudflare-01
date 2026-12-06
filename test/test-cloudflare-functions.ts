@@ -149,7 +149,7 @@ function createMemoryDeviceStore(initialSub?: SuscriptorAdminRecord): DeviceTran
       const s = subs.get(uid);
       if (s) subs.set(uid, { ...s, ...patch });
     },
-    async deleteSubscriberEmail(uid) {
+    async deleteLegacyAccountEmails(uid) {
       const s = subs.get(uid);
       if (s) {
         const clean = { ...s };
