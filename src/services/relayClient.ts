@@ -70,6 +70,7 @@ export interface VelRelayClientOptions {
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
   isNetworkOnline?: () => boolean;
+  currentHostname?: () => string | null;
   heartbeatIntervalMs?: number;
   heartbeatTimeoutMs?: number;
 }
@@ -100,6 +101,37 @@ export type IncomingRelayDataHandler = (msg: {
 }) => void | Promise<void>;
 
 const MAX_SEEN_OP_IDS = 4000;
+
+export const OFFICIAL_PRODUCTION_RELAY_WSS_URL = 'wss://server-vel.onrender.com';
+export const OFFICIAL_CLOUDFLARE_APP_URL = 'https://vel-core-cloudflare-01.pb927057.workers.dev';
+export const PREVIEW_RELAY_DISABLED_NOTICE =
+  'Entorno de vista previa: la conexión en vivo con el Relay está disponible desde la aplicación publicada en el dominio oficial de Cloudflare (https://vel-core-cloudflare-01.pb927057.workers.dev).';
+
+export function isVelDevOrPreviewHost(hostname?: string | null): boolean {
+  const host = String(hostname || '').trim().toLowerCase();
+  if (!host) return false;
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    /^ais-(dev|pre)-.*\.run\.app$/i.test(host) ||
+    host === 'scf.usercontent.goog' ||
+    host.endsWith('.scf.usercontent.goog')
+  );
+}
+
+export function isCurrentBrowserDevOrPreviewEnv(): boolean {
+  if (typeof window === 'undefined' || !window.location) {
+    return false;
+  }
+  return isVelDevOrPreviewHost(window.location.hostname);
+}
+
+export function isProductionRelayUrl(wssUrl?: string | null): boolean {
+  const normalized = String(wssUrl || '').trim().toLowerCase().replace(/\/+$/, '');
+  return normalized === OFFICIAL_PRODUCTION_RELAY_WSS_URL;
+}
 
 export function generateNumericPairingCode(): string {
   const bytes = new Uint8Array(6);
@@ -137,6 +169,7 @@ export class VelRelayClient implements RelayClientContract {
   private reconnectBaseDelayMs: number;
   private reconnectMaxDelayMs: number;
   private isNetworkOnlineFn: () => boolean;
+  private getHostnameFn: () => string | null;
   private heartbeatIntervalMs: number;
   private heartbeatTimeoutMs: number;
 
@@ -151,6 +184,8 @@ export class VelRelayClient implements RelayClientContract {
   private heartbeatTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private authAttemptSeq = 0;
   private isConnectingGuard = false;
+  private socketOpenedForCurrentAttempt = false;
+  private originRejected = false;
 
   private currentIdentity: DeviceIdentitySummary | null = null;
   private pairingSession: PairingSessionContract | null = null;
@@ -194,8 +229,15 @@ export class VelRelayClient implements RelayClientContract {
     this.isNetworkOnlineFn =
       options.isNetworkOnline ||
       (() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
+    this.getHostnameFn =
+      options.currentHostname ||
+      (() => (typeof window !== 'undefined' && window.location ? window.location.hostname || null : null));
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 25_000;
     this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 10_000;
+  }
+
+  private shouldBlockProductionRelayInPreview(targetUrl: string | null = this.wssUrl): boolean {
+    return isVelDevOrPreviewHost(this.getHostnameFn()) && isProductionRelayUrl(targetUrl);
   }
 
   public getState(): RelayConnectionState {
@@ -447,9 +489,19 @@ export class VelRelayClient implements RelayClientContract {
     if (
       this.manualDisconnect ||
       !this.wssUrl ||
+      this.originRejected ||
       this.state === 'REVOKED' ||
       this.currentIdentity?.registrationStatus === 'revoked'
     ) {
+      return;
+    }
+    if (this.shouldBlockProductionRelayInPreview(this.wssUrl)) {
+      this.clearReconnectTimer();
+      this.reconnectAttempts = 0;
+      this.peerOnline = false;
+      this.closeActiveSocketSilently();
+      this.lastError = PREVIEW_RELAY_DISABLED_NOTICE;
+      this.setState('DISCONNECTED');
       return;
     }
     if (!this.isNetworkOnlineFn()) return;
@@ -474,6 +526,17 @@ export class VelRelayClient implements RelayClientContract {
     }
     this.wssUrl = cleanUrl;
     this.manualDisconnect = false;
+    this.originRejected = false;
+
+    if (this.shouldBlockProductionRelayInPreview(cleanUrl)) {
+      this.clearReconnectTimer();
+      this.reconnectAttempts = 0;
+      this.peerOnline = false;
+      this.closeActiveSocketSilently();
+      this.lastError = PREVIEW_RELAY_DISABLED_NOTICE;
+      this.setState('DISCONNECTED');
+      return;
+    }
 
     if (!this.isNetworkOnlineFn()) {
       this.clearReconnectTimer();
@@ -502,8 +565,16 @@ export class VelRelayClient implements RelayClientContract {
       return;
     }
     this.manualDisconnect = false;
+    this.originRejected = false;
     this.reconnectAttempts = 0;
     this.clearReconnectTimer();
+    if (this.shouldBlockProductionRelayInPreview(this.wssUrl)) {
+      this.peerOnline = false;
+      this.closeActiveSocketSilently();
+      this.lastError = PREVIEW_RELAY_DISABLED_NOTICE;
+      this.setState('DISCONNECTED');
+      return;
+    }
     if (!this.isNetworkOnlineFn()) {
       this.notifyNetworkOffline();
       return;
@@ -515,6 +586,14 @@ export class VelRelayClient implements RelayClientContract {
   private async openConnection() {
     if (this.isConnectingGuard) return;
     if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return;
+    if (this.shouldBlockProductionRelayInPreview(this.wssUrl)) {
+      this.clearReconnectTimer();
+      this.reconnectAttempts = 0;
+      this.peerOnline = false;
+      this.lastError = PREVIEW_RELAY_DISABLED_NOTICE;
+      this.setState('DISCONNECTED');
+      return;
+    }
     this.isConnectingGuard = true;
     try {
       if (!this.wssUrl) {
@@ -556,6 +635,8 @@ export class VelRelayClient implements RelayClientContract {
       }
 
       this.closeActiveSocketSilently();
+      this.socketOpenedForCurrentAttempt = false;
+      this.originRejected = false;
       this.lastError = null;
       this.setState(this.reconnectAttempts > 0 ? 'RECONNECTING' : 'CONNECTING');
 
@@ -572,6 +653,8 @@ export class VelRelayClient implements RelayClientContract {
 
       attachHandler('open', () => {
         if (this.ws !== socket) return;
+        this.socketOpenedForCurrentAttempt = true;
+        this.originRejected = false;
         this.setState('CONNECTED_UNAUTHENTICATED');
         // Autenticar de inmediato con token Firebase (sin depender de firma ECDSA)
         void this.sendAuth();
@@ -608,13 +691,32 @@ export class VelRelayClient implements RelayClientContract {
             ? evtOrCode.code
             : 1000;
 
+        const reason =
+          typeof evtOrCode?.reason === 'string' ? evtOrCode.reason.trim() : '';
+
         this.stopHeartbeat();
         this.ws = null;
         this.peerOnline = false;
-        this.abortPendingWaiters(code === 4003 ? 'DEVICE_REVOKED' : 'RELAY_DISCONNECTED');
+        this.abortPendingWaiters(
+          !this.originRejected && code === 4003 && !reason.toLowerCase().includes('origin')
+            ? 'DEVICE_REVOKED'
+            : 'RELAY_DISCONNECTED'
+        );
 
         if (this.manualDisconnect) {
           this.setState('DISCONNECTED');
+          return;
+        }
+        if (this.originRejected || reason.toLowerCase().includes('origin not allowed')) {
+          this.originRejected = true;
+          this.clearReconnectTimer();
+          this.reconnectAttempts = 0;
+          if (isVelDevOrPreviewHost(this.getHostnameFn())) {
+            this.lastError = PREVIEW_RELAY_DISABLED_NOTICE;
+          } else if (!this.lastError) {
+            this.lastError = reason || 'Origen WebSocket no autorizado.';
+          }
+          this.setState('ERROR');
           return;
         }
         if (this.state === 'REVOKED' || code === 4003) {
@@ -630,6 +732,14 @@ export class VelRelayClient implements RelayClientContract {
         }
         if (code === 4009) {
           this.lastError = 'Este teléfono se abrió en otra pestaña.';
+          this.setState('DISCONNECTED');
+          return;
+        }
+        if (!this.socketOpenedForCurrentAttempt && isVelDevOrPreviewHost(this.getHostnameFn())) {
+          this.clearReconnectTimer();
+          this.reconnectAttempts = 0;
+          this.originRejected = true;
+          this.lastError = PREVIEW_RELAY_DISABLED_NOTICE;
           this.setState('DISCONNECTED');
           return;
         }
@@ -649,7 +759,9 @@ export class VelRelayClient implements RelayClientContract {
     this.clearReconnectTimer();
     if (
       this.manualDisconnect ||
+      this.originRejected ||
       !this.wssUrl ||
+      this.shouldBlockProductionRelayInPreview(this.wssUrl) ||
       this.state === 'REVOKED' ||
       this.currentIdentity?.registrationStatus === 'revoked'
     ) {
@@ -757,6 +869,15 @@ export class VelRelayClient implements RelayClientContract {
     const attemptId = ++this.authAttemptSeq;
     try {
       const local = await this.storage.getIdentity();
+      if (
+        this.ws !== targetSocket ||
+        !targetSocket ||
+        targetSocket.readyState !== 1 ||
+        attemptId !== this.authAttemptSeq ||
+        this.originRejected
+      ) {
+        return;
+      }
       if (!local) {
         this.lastError = 'Identidad local no disponible.';
         this.setState('ERROR');
@@ -1146,9 +1267,20 @@ export class VelRelayClient implements RelayClientContract {
   }
 
   private async onAuthError(msg: Record<string, any>) {
-    const code = String(msg.error || '');
+    const code = String(msg.error || msg.code || '');
     const message = String(msg.message || 'Error de autenticación en el Relay.');
     this.lastError = message;
+
+    if (code === 'ORIGIN_NOT_ALLOWED') {
+      this.originRejected = true;
+      this.clearReconnectTimer();
+      this.reconnectAttempts = 0;
+      this.lastError = isVelDevOrPreviewHost(this.getHostnameFn())
+        ? PREVIEW_RELAY_DISABLED_NOTICE
+        : message;
+      this.setState('ERROR');
+      return;
+    }
 
     if (code === 'DEVICE_REVOKED') {
       this.invalidateSharedKeyCache();
