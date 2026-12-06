@@ -30,7 +30,6 @@ import {
 } from '../services/deviceIdentityService';
 import { OFFICIAL_CONTRACT_URL } from '../services/firestore';
 
-const OFFICIAL_BLOGGER_PORTAL_URL = 'https://proyecto-vel.blogspot.com';
 
 interface SettingsModalProps {
   open: boolean;
@@ -493,7 +492,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </div>
 
-          {/* Cuenta VEL y suscripción (misma identidad Firebase que Blogger) */}
+          {/* Cuenta VEL y suscripción */}
           <div className="p-4 rounded-2xl bg-[#0B1220] border border-[#22324C] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -544,7 +543,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   : commercialUser
                   ? 'En sesión'
                   : identity.subscriptionUid
-                  ? 'Vinculada vía Blogger'
+                  ? 'Vinculada a la cuenta VEL'
                   : 'Sin vincular'}
               </span>
             </div>
@@ -589,15 +588,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <span>Actualizar estado</span>
                     </button>
                   )}
-                  <a
-                    href={OFFICIAL_BLOGGER_PORTAL_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[40px] px-3 rounded-xl bg-[#00CFE8] text-[#0B1220] font-bold text-xs inline-flex items-center justify-center gap-1.5"
-                  >
-                    <span>Portal Blogger</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1">
@@ -672,7 +662,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="text-[#94A3B8] leading-relaxed">
                   {needsEmailLinkConfirmation
                     ? 'Confirma el correo electrónico donde recibiste tu enlace de acceso para completar la vinculación con esta misma cuenta:'
-                    : 'Inicia sesión con el mismo correo que usas en el portal de Blogger (sin contraseña) para sincronizar tu cuenta VEL en este teléfono:'}
+                    : 'Inicia sesión con el mismo correo electrónico utilizado al contratar VEL para vincular este teléfono a tu cuenta:'}
                 </p>
                 {onSendAccountEmailLink && (
                   <form onSubmit={(e) => void handleAccountEmailSubmit(e)} className="flex gap-2">
@@ -704,15 +694,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Enlace enviado a <strong>{accountEmailSent}</strong>. Ábrelo en este dispositivo para ingresar con tu cuenta única VEL.
                   </p>
                 )}
-                <a
-                  href={OFFICIAL_BLOGGER_PORTAL_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[#00CFE8] hover:underline font-semibold"
-                >
-                  <span>Ir al portal en Blogger</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
               </div>
             )}
 
