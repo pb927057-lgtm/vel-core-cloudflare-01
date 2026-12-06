@@ -230,18 +230,21 @@ export class VelTransferManager {
       // Migración de versiones anteriores: elimina de MÓVIL cualquier contenido
       // que hubiera quedado persistido. Los elementos no confirmados se notifican
       // como estado mínimo; nunca se reenvían automáticamente.
-      const legacyTerminalItems = items.filter((item) => item.ownerRole === 'TERMINAL');
-      for (const item of legacyTerminalItems) {
+      // MÓVIL no debe conservar contenido personal de ningún origen. También
+      // se eliminan copias heredadas marcadas como CORE y fragmentos incompletos.
+      const legacyMovilItems = items;
+      for (const item of legacyMovilItems) {
         await this.store.deleteItem(item.id);
         if (item.syncStatus !== 'synced') {
           this.emitTransferError(
             item.id,
-            'Se retiró de MÓVIL un contenido anterior que no tenía confirmación de CORE. Vuelve a seleccionarlo cuando ambos teléfonos estén conectados.',
+            'Se retiró de MÓVIL un contenido local anterior sin confirmación verificable de CORE. Comprueba su disponibilidad en VEL CORE; no se reenviará automáticamente.',
             'Envío anterior'
           );
         }
       }
-      if (legacyTerminalItems.length > 0) {
+      await this.store.clearIncomingChunks?.();
+      if (legacyMovilItems.length > 0) {
         items = await this.store.listItems();
       }
     }
