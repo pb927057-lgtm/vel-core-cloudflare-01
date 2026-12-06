@@ -557,6 +557,67 @@ async function main() {
     assert.equal(regMov.status, 201);
     assert.equal((await regMov.json()).device.subscriptionUid, 'USR_OWNER_1');
 
+    // Un pase firmado no debe vincular ni consumirse antes de que el webhook acredite el pago.
+    const pendingUid = 'USR_PENDING_PASS_1';
+    const pendingPass = await createSubscriptionPass(pendingUid, now, undefined, undefined, env);
+    const pendingStore = createMemoryDeviceStore({
+      uid: pendingUid,
+      email: 'pending@vel.test',
+      estado: 'pendiente_pago',
+      plan: 'Suscripción mensual VEL',
+      fechaAlta: now.toISOString(),
+      venceEl: null
+    });
+    const pendingKeys = await generateDeviceSpkiAndFingerprint();
+    const pendingReg = await handleRegisterDevice(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/register-device', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deviceId: 'VEL-CORE-998877665544',
+            role: 'CORE',
+            publicKeySpkiBase64: pendingKeys.spkiBase64,
+            signingPublicKeySpkiBase64: pendingKeys.signingSpkiBase64,
+            fingerprint: pendingKeys.fingerprint,
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => pendingStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(pendingReg.status, 201);
+    assert.equal((await pendingReg.json()).device.subscriptionUid, null);
+
+    const pendingBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-CORE-998877665544',
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => pendingStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(pendingBind.status, 403);
+    assert.equal((await pendingBind.json()).code, 'SUBSCRIPTION_NOT_ACTIVE');
+
     // Emparejamiento atómico con SAS verificado
     const pairRes = await handlePairingConfirm(
       {
