@@ -158,7 +158,14 @@ export async function defaultRecordPreferenceIntent(
   await Promise.all([
     client.deleteDocumentFields(`suscriptores/${uid}`, ['email']),
     client.deleteDocumentFields(`preferencias_pago/${preferenceId}`, ['email'])
-  ]);
+  ]).catch((cleanupError: any) => {
+    // La preferencia nueva nunca incluye email; la limpieza histórica se reintenta
+    // al consultar/vincular la cuenta o al procesar el webhook.
+    console.warn(
+      '[VEL] Limpieza de correo heredado diferida:',
+      cleanupError?.message || 'error desconocido'
+    );
+  });
 }
 
 export async function handleCreatePreference(
