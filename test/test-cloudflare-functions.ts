@@ -326,6 +326,7 @@ async function main() {
 
     let commitCalls = 0;
     let rollbackCalls = 0;
+    let deleteFieldCalls = 0;
     let lastCommitBody: any = null;
     const mockFirestoreFetch: typeof fetch = async (input, init) => {
       const url = String(input);
@@ -381,6 +382,10 @@ async function main() {
         rollbackCalls++;
         return new Response(JSON.stringify({}), { status: 200 });
       }
+      if (url.includes('/documents/suscriptores/USR_TX?currentDocument.exists=true')) {
+        deleteFieldCalls++;
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
       return new Response(JSON.stringify({ error: { message: `Not mocked: ${url}` } }), { status: 404 });
     };
 
@@ -408,6 +413,8 @@ async function main() {
 
     const deviceStore = createFirestoreRestDeviceStore(client);
     assert.ok(deviceStore);
+    await client.deleteDocumentFields('suscriptores/USR_TX', ['email']);
+    assert.equal(deleteFieldCalls, 1, 'Firestore debe poder borrar el campo email existente');
 
     await assert.rejects(
       () =>
