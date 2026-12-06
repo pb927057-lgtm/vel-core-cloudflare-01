@@ -64,6 +64,7 @@ export interface VelUnifiedStorageAdapter extends VelStorageAdapter {
   putIncomingChunk(record: VelIncomingChunkRecord): Promise<void>;
   getIncomingChunksByItemId(itemId: string): Promise<VelIncomingChunkRecord[]>;
   deleteIncomingChunksByItemId(itemId: string): Promise<number>;
+  clearIncomingChunks?(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -459,6 +460,27 @@ export class VelDatabase implements VelUnifiedStorageAdapter, VelSharedInboxStor
       request.onerror = () => fail(request.error);
       transaction.onerror = () => fail(transaction.error || request.error);
       transaction.onabort = () => fail(transaction.error || new Error('Lectura abortada.'));
+    });
+  }
+
+  async clearIncomingChunks(): Promise<void> {
+    const db = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err instanceof Error ? err : new Error(String(err || 'Error limpiando fragmentos entrantes.')));
+      };
+      const transaction = db.transaction(STORE_INCOMING_CHUNKS, 'readwrite');
+      transaction.objectStore(STORE_INCOMING_CHUNKS).clear();
+      transaction.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      transaction.onerror = () => fail(transaction.error);
+      transaction.onabort = () => fail(transaction.error || new Error('Limpieza de fragmentos abortada.'));
     });
   }
 
