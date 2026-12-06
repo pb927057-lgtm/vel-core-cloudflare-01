@@ -450,14 +450,15 @@ async function runTests() {
       'Sin red no intenta abrir sesiones duplicadas en Relay'
     );
 
-    // Guardar nota y archivo multi-chunk localmente sin conexión
-    await movManager.addNote('Nota offline segura', 'Contenido personal que no debe auto-enviarse');
+    // Sin conexión, VEL debe rechazar el contenido y no dejar una cola persistente.
+    let offlineNoteRejected = false;
+    try {
+      await movManager.addNote('Nota offline segura', 'Contenido personal que no debe auto-enviarse');
+    } catch {
+      offlineNoteRejected = true;
+    }
     const pendingFileBytes = makePatternBytes(VEL_CHUNK_SIZE_BYTES + 12_500, 77);
-    const expectedFileSha = await hashBlobIncremental(
-      new Blob([toExactArrayBuffer(pendingFileBytes)], { type: 'application/octet-stream' }),
-      VEL_CHUNK_SIZE_BYTES
-    );
-    await movManager.addFiles([
+    const offlineFileResult = await movManager.addFiles([
       {
         name: 'archivo-pendiente.bin',
         type: 'application/octet-stream',
@@ -465,16 +466,16 @@ async function runTests() {
         blob: new Blob([toExactArrayBuffer(pendingFileBytes)], { type: 'application/octet-stream' })
       }
     ]);
-
-    const pendingAfterOffline = movManager.getSnapshot().items;
     assert(
-      pendingAfterOffline.length === 2 &&
-        pendingAfterOffline.every((i) => i.syncStatus === 'pending') &&
+      offlineNoteRejected &&
+        offlineFileResult.saved === 0 &&
+        offlineFileResult.errors.length === 1 &&
+        movManager.getSnapshot().items.length === 0 &&
         coreManager.getSnapshot().items.length === 0,
-      'Elementos creados sin conexión permanecen almacenados localmente en MÓVIL sin enviarse'
+      'Sin CORE en línea, MÓVIL no guarda notas ni archivos ni crea una cola pendiente'
     );
 
-    // Vuelve Internet -> reconecta automáticamente SIN duplicar sesiones y SIN auto-enviar
+    // Vuelve Internet -> reconecta automáticamente SIN duplicar sesiones ni enviar datos antiguos.
     movOnline = true;
     movClient.notifyNetworkOnline();
     await waitFor(
@@ -488,46 +489,49 @@ async function runTests() {
       `Reconexión automática sin duplicar sesiones en Relay (activas=${server.getActiveClientCount()})`
     );
     assert(
-      coreManager.getSnapshot().items.length === 0 &&
-        movManager.getSnapshot().items.filter((i) => i.syncStatus === 'pending').length === 2,
-      'Tras volver la conexión NO se envía automáticamente la información personal pendiente'
+      coreManager.getSnapshot().items.length === 0 && movManager.getSnapshot().items.length === 0,
+      'Tras reconectar no existe cola pendiente ni se transmite contenido capturado sin conexión'
     );
 
-    console.log('\n--- 3. Botón REINTENTAR envía solo el ítem seleccionado con E2EE y SHA-256 ---');
-    const pendingNote = movManager.getSnapshot().items.find((i) => i.title === 'Nota offline segura')!;
-    const pendingFile = movManager.getSnapshot().items.find((i) => i.title === 'archivo-pendiente.bin')!;
-
-    await movManager.retryItem(pendingNote.id);
+    console.log('\n--- 3. Envío en línea con confirmación y eliminación de la copia temporal ---');
+    const expectedFileSha = await hashBlobIncremental(
+      new Blob([toExactArrayBuffer(pendingFileBytes)], { type: 'application/octet-stream' }),
+      VEL_CHUNK_SIZE_BYTES
+    );
+    await movManager.addNote('Nota tras reconexión', 'Contenido enviado con CORE conectado');
     await waitFor(
-      () =>
-        coreManager.getSnapshot().items.some((i) => i.id === pendingNote.id) &&
-        movManager.getSnapshot().items.find((i) => i.id === pendingNote.id)?.syncStatus === 'synced',
+      () => coreManager.getSnapshot().items.some((i) => i.title === 'Nota tras reconexión'),
       5000,
-      'Nota reintentada sincroniza con E2EE'
+      'Nota enviada y confirmada en CORE'
     );
-    await new Promise((r) => setTimeout(r, 200));
     assert(
-      !coreManager.getSnapshot().items.some((i) => i.id === pendingFile.id) &&
-        movManager.getSnapshot().items.find((i) => i.id === pendingFile.id)?.syncStatus === 'pending',
-      'Reintentar nota envía únicamente la nota elegida; el archivo pendiente sigue esperando acción del usuario'
+      movManager.getSnapshot().items.length === 0,
+      'La nota confirmada no permanece almacenada en MÓVIL'
     );
 
-    await movManager.retryItem(pendingFile.id);
+    await movManager.addFiles([
+      {
+        name: 'archivo-pendiente.bin',
+        type: 'application/octet-stream',
+        size: pendingFileBytes.byteLength,
+        blob: new Blob([toExactArrayBuffer(pendingFileBytes)], { type: 'application/octet-stream' })
+      }
+    ]);
     await waitFor(
-      () =>
-        coreManager.getSnapshot().items.some((i) => i.id === pendingFile.id) &&
-        movManager.getSnapshot().items.find((i) => i.id === pendingFile.id)?.syncStatus === 'synced',
+      () => coreManager.getSnapshot().items.some((i) => i.title === 'archivo-pendiente.bin'),
       6000,
-      'Archivo reintentado sincroniza con E2EE y SHA-256'
+      'Archivo enviado y confirmado en CORE'
     );
-    const coreFileRecord = await coreLocalStore.getItem(pendingFile.id);
+    const coreFileSummary = coreManager.getSnapshot().items.find((i) => i.title === 'archivo-pendiente.bin')!;
+    const coreFileRecord = await coreLocalStore.getItem(coreFileSummary.id);
     const coreFileBytes = coreFileRecord?.blob ? new Uint8Array(await coreFileRecord.blob.arrayBuffer()) : null;
     assert(
       Boolean(coreFileRecord) &&
         coreFileRecord?.sha256Hex === expectedFileSha &&
         coreFileBytes !== null &&
-        bytesEqual(coreFileBytes, pendingFileBytes),
-      'Reintento de archivo conserva E2EE y verificación SHA-256 bit a bit en VEL CORE'
+        bytesEqual(coreFileBytes, pendingFileBytes) &&
+        movManager.getSnapshot().items.length === 0,
+      'Archivo íntegro por SHA-256 queda en CORE y se elimina de MÓVIL tras el ACK'
     );
 
     console.log('\n--- 4. Sin confirmación -> ESTADO DESCONOCIDO y sin duplicados al reintentar ---');
