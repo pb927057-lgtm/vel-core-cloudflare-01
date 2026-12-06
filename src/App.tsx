@@ -61,7 +61,6 @@ import {
   subscribeToAuthChanges,
   User
 } from './services/firebase';
-import { OFFICIAL_CONTRACT_URL } from './services/firestore';
 import {
   getVelConnectionDisplayStatus,
   isCurrentBrowserDevOrPreviewEnv,
@@ -1245,7 +1244,7 @@ export function App() {
                       : 'Mercado Pago devolviÃ³ el retorno del pago, pero la acreditaciÃ³n todavÃ­a figura pendiente en el servidor o este dispositivo aÃºn no estÃ¡ vinculado a tu cuenta.'
                     : paymentReturnStatus === 'pendiente'
                     ? 'En cuanto Mercado Pago confirme tu pago, la suscripciÃ³n quedarÃ¡ habilitada en el servidor.'
-                    : 'No se completÃ³ el cobro. Puedes reintentar desde el portal de VEL en Blogger.'}
+                    : 'No se completó el cobro. Puedes reintentar desde el portal de VEL.'}
                 </span>
               </div>
               {paymentReturnStatus === 'aprobado' && paymentVerificationState !== 'confirmed_active' && (
