@@ -27,3 +27,7 @@ jobs:
         run: npm run lint
       - name: Cloudflare API regression tests
         run: npx tsx test/test-cloudflare-functions.ts
+      - name: CORE-only file transfer tests
+        run: npx tsx test/test-stage2-file-transfer.ts
+      - name: Offline and reconnection tests
+        run: npx tsx test/test-offline-reconnection.ts
