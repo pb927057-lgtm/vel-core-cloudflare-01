@@ -25,3 +25,5 @@ jobs:
         run: npm run build
       - name: TypeScript check
         run: npm run lint
+      - name: Cloudflare API regression tests
+        run: npx tsx test/test-cloudflare-functions.ts
