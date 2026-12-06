@@ -618,6 +618,39 @@ async function main() {
     assert.equal(pendingBind.status, 403);
     assert.equal((await pendingBind.json()).code, 'SUBSCRIPTION_NOT_ACTIVE');
 
+    // Tras la acreditación del webhook, el mismo pase pendiente debe poder canjearse.
+    await pendingStore.runTransaction(async (tx) => {
+      const current = await tx.getSubscriberInTx?.(pendingUid);
+      assert.ok(current);
+      tx.setSubscriberInTx?.(pendingUid, {
+        ...current!,
+        estado: 'activo',
+        venceEl: '2026-12-24T12:00:00.000Z'
+      }, true);
+    });
+    const approvedBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-CORE-998877665544',
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => pendingStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(approvedBind.status, 200);
+    assert.equal((await approvedBind.json()).device.subscriptionUid, pendingUid);
+
     // Emparejamiento atómico con SAS verificado
     const pairRes = await handlePairingConfirm(
       {
