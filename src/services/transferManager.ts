@@ -148,7 +148,11 @@ export class VelTransferManager {
   }
 
   public setRole(role: DeviceRole) {
+    if (this.role === role) return;
     this.role = role;
+    // La PWA arranca antes de conocer el rol persistido. Al resolver MÓVIL,
+    // repetir la carga para ejecutar inmediatamente la limpieza de privacidad.
+    void this.refresh().catch(() => {});
   }
 
   public dispose(): void {
