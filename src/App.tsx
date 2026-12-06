@@ -403,7 +403,7 @@ export function App() {
         }
       } catch (err: any) {
         if (!active) return;
-        setSetupError(err?.message || 'Error leyendo la configuraciÃ³n local.');
+        setSetupError(err?.message || 'Error leyendo la configuración local.');
         setIsLoading(false);
         if (paymentReturnStatus === 'aprobado') {
           setPaymentVerificationState('unavailable');
@@ -525,7 +525,7 @@ export function App() {
     };
   }, []);
 
-  // Conectar automÃ¡ticamente al servidor Relay cuando el dispositivo ya estÃ¡ registrado
+  // Conectar automáticamente al servidor Relay cuando el dispositivo ya está registrado
   useEffect(() => {
     const client = relayClientRef.current!;
     if (
@@ -540,7 +540,7 @@ export function App() {
     client.connect(relayConfig.wssUrl, getFreshDeviceAuthToken);
   }, [identity?.deviceId, identity?.registrationStatus, relayConfig.configured, relayConfig.wssUrl]);
 
-  // Reconectar / detectar pÃ©rdida de red al instante o volver a la app (sin duplicar sesiones)
+  // Reconectar / detectar pérdida de red al instante o volver a la app (sin duplicar sesiones)
   useEffect(() => {
     const onOffline = () => {
       relayClientRef.current?.notifyNetworkOffline();
@@ -604,7 +604,7 @@ export function App() {
   const hasBlockingPairingError =
     Boolean(relaySnap.lastError) && relaySnap.lastPairingErrorCode !== 'OFFER_EXPIRED';
 
-  // Mantener sincronizada la verificaciÃ³n real de pago tras retorno del navegador
+  // Mantener sincronizada la verificación real de pago tras retorno del navegador
   useEffect(() => {
     if (paymentReturnStatus !== 'aprobado' || !effectiveSubStatus) return;
     if (effectiveSubStatus.verification === 'unavailable' || effectiveSubStatus.estado === 'desconocido') {
@@ -623,7 +623,7 @@ export function App() {
         pairingCountdown <= 0 &&
         relaySnap.pairingSession!.expiresAt <= Date.now()));
 
-  // Contador del cÃ³digo de conexiÃ³n
+  // Contador del código de conexión
   useEffect(() => {
     const session = relaySnap.pairingSession;
     if (
@@ -651,7 +651,7 @@ export function App() {
     };
   }, [relaySnap.pairingSession]);
 
-  // Si un cÃ³digo se confirma en Paso 3, pasar automÃ¡ticamente al Panel Principal
+  // Si un código se confirma en Paso 3, pasar automáticamente al Panel Principal
   useEffect(() => {
     if (manualPairingStep && relaySnap.pairingSession?.stage === 'CONFIRMED') {
       setManualPairingStep(false);
@@ -659,14 +659,14 @@ export function App() {
     }
   }, [manualPairingStep, relaySnap.pairingSession?.stage]);
 
-  // Reiniciar el control de generaciÃ³n al salir de la pantalla de conexiÃ³n o cambiar de rol
+  // Reiniciar el control de generación al salir de la pantalla de conexión o cambiar de rol
   useEffect(() => {
     if (!manualPairingStep || identity?.role !== 'CORE') {
       coreAutoOfferAttemptedRef.current = false;
     }
   }, [manualPairingStep, identity?.role]);
 
-  // En VEL CORE dentro de Paso 3, generar un Ãºnico cÃ³digo al entrar si estÃ¡ autenticado, con suscripciÃ³n activa confirmada y sin errores bloqueantes
+  // En VEL CORE dentro de Paso 3, generar un único código al entrar si está autenticado, con suscripción activa confirmada y sin errores bloqueantes
   useEffect(() => {
     if (
       !manualPairingStep ||
@@ -793,7 +793,7 @@ export function App() {
         setSetupError(res.error);
       }
     } catch (err: any) {
-      setSetupError(err?.message || 'No se pudo configurar este telÃ©fono.');
+      setSetupError(err?.message || 'No se pudo configurar este teléfono.');
     } finally {
       setIsSettingUpRole(null);
     }
@@ -869,13 +869,13 @@ export function App() {
         );
       } else if (latestSub.active) {
         setReactivateNotice(
-          'SuscripciÃ³n activa confirmada en el servidor. Tus telÃ©fonos continÃºan funcionando normalmente.'
+          'Suscripción activa confirmada en el servidor. Tus teléfonos continúan funcionando normalmente.'
         );
         setTimeout(() => setReactivateNotice(null), 5000);
       } else if (latestSub.estado === 'conflicto_cuenta') {
         setReactivateNotice(
           latestSub.reason ||
-            'Ambos telÃ©fonos deben pertenecer a la misma cuenta VEL con suscripciÃ³n activa.'
+            'Ambos teléfonos deben pertenecer a la misma cuenta VEL con suscripción activa.'
         );
       } else if (!latestSub.linked || latestSub.estado === 'sin_vincular') {
         setReactivateNotice(
@@ -884,14 +884,14 @@ export function App() {
       } else {
         setReactivateNotice(
           latestSub.reason ||
-            'AÃºn no vemos acreditada tu suscripciÃ³n en Mercado Pago. Si acabas de pagar, espera unos segundos y vuelve a verificar.'
+            'Aún no vemos acreditada tu suscripción en Mercado Pago. Si acabas de pagar, espera unos segundos y vuelve a verificar.'
         );
       }
     } catch {
       if (paymentReturnStatus === 'aprobado') {
         setPaymentVerificationState('unavailable');
       }
-      setReactivateNotice('No se pudo verificar el estado ahora. Comprueba tu conexiÃ³n e intÃ©ntalo de nuevo.');
+      setReactivateNotice('No se pudo verificar el estado ahora. Comprueba tu conexión e inténtalo de nuevo.');
     } finally {
       setIsReactivating(false);
     }
@@ -926,7 +926,7 @@ export function App() {
     captured: CapturedVelFile
   ): Promise<CameraConfirmSaveResult> => {
     if (!transferManagerRef.current) {
-      const msg = 'El almacenamiento interno de VEL todavÃ­a no estÃ¡ listo. IntentÃ¡ nuevamente.';
+      const msg = 'El almacenamiento interno de VEL todavía no está listo. Intentá nuevamente.';
       setActionNotice(msg);
       setTimeout(() => setActionNotice(null), 4500);
       return { saved: false, error: msg };
@@ -952,7 +952,7 @@ export function App() {
     } catch (err: any) {
       const msg =
         err?.message ||
-        'OcurriÃ³ un error al guardar la captura en el almacenamiento interno de VEL.';
+        'Ocurrió un error al guardar la captura en el almacenamiento interno de VEL.';
       setActionNotice(msg);
       setTimeout(() => setActionNotice(null), 4500);
       return { saved: false, error: msg };
@@ -970,7 +970,7 @@ export function App() {
       setNoteBody('');
       setShowNoteComposer(false);
     } catch (err: any) {
-      setNoteError(err?.message || 'Escribe algÃºn texto para guardar la nota.');
+      setNoteError(err?.message || 'Escribe algún texto para guardar la nota.');
     } finally {
       setIsSavingNote(false);
     }
@@ -1019,7 +1019,7 @@ export function App() {
     if (!transferManagerRef.current) {
       return {
         ok: false,
-        error: 'El almacenamiento interno de VEL todavÃ­a no estÃ¡ listo.'
+        error: 'El almacenamiento interno de VEL todavía no está listo.'
       };
     }
     try {
@@ -1027,7 +1027,7 @@ export function App() {
       if (payload.attachments.length > 0) {
         const fileRes = await transferManagerRef.current.addFiles(payload.attachments);
         if (fileRes.errors.length > 0) {
-          setActionNotice(`Registro guardado, pero un adjunto fallÃ³: ${fileRes.errors[0]}`);
+          setActionNotice(`Registro guardado, pero un adjunto falló: ${fileRes.errors[0]}`);
           setTimeout(() => setActionNotice(null), 5500);
           return { ok: true };
         }
@@ -1102,22 +1102,22 @@ export function App() {
   const isPeerOnline = isOnline && relaySnap.connectionState === 'LINKED' && relaySnap.peerOnline;
   const subTitle =
     effectiveSubStatus?.verification === 'unavailable' || effectiveSubStatus?.estado === 'desconocido'
-      ? 'No se pudo verificar la suscripciÃ³n'
+      ? 'No se pudo verificar la suscripción'
       : effectiveSubStatus?.estado === 'conflicto_cuenta'
       ? 'Dispositivos en cuentas VEL distintas'
       : !effectiveSubStatus?.linked || effectiveSubStatus?.estado === 'sin_vincular'
-      ? 'SuscripciÃ³n requerida para conectar y enviar'
+      ? 'Suscripción requerida para conectar y enviar'
       : effectiveSubStatus?.estado === 'pendiente_pago'
-      ? 'Pago pendiente de acreditaciÃ³n'
+      ? 'Pago pendiente de acreditación'
       : effectiveSubStatus?.estado === 'suspendido'
-      ? 'SuscripciÃ³n suspendida'
+      ? 'Suscripción suspendida'
       : effectiveSubStatus?.estado === 'cancelado'
-      ? 'SuscripciÃ³n cancelada'
-      : 'SuscripciÃ³n mensual vencida';
+      ? 'Suscripción cancelada'
+      : 'Suscripción mensual vencida';
   const subDescription =
     effectiveSubStatus?.reason ||
     (effectiveSubStatus?.estado === 'conflicto_cuenta'
-      ? 'VEL CORE y VEL MÃ“VIL deben pertenecer a la misma cuenta VEL con suscripciÃ³n activa.'
+      ? 'VEL CORE y VEL MÓVIL deben pertenecer a la misma cuenta VEL con suscripción activa.'
       : !effectiveSubStatus?.linked || effectiveSubStatus?.estado === 'sin_vincular'
       ? 'Los dos teléfonos deben estar vinculados a la misma cuenta VEL con una suscripción activa para emparejar y transferir.'
       : 'Tus archivos locales siguen intactos. Actualiza el estado de tu cuenta para volver a operar entre tus teléfonos.');
@@ -1148,7 +1148,7 @@ export function App() {
                       : 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/35'
                   }`}
                 >
-                  {isCore ? 'CORE' : 'MÃ“VIL'}
+                  {isCore ? 'CORE' : 'MÓVIL'}
                 </span>
               )}
             </div>
@@ -1223,27 +1223,27 @@ export function App() {
                 <strong className="block text-sm text-white mb-0.5">
                   {paymentReturnStatus === 'aprobado'
                     ? paymentVerificationState === 'confirmed_active'
-                      ? 'Â¡SuscripciÃ³n activada por 30 dÃ­as!'
+                      ? '¡Suscripción activada por 30 días!'
                       : paymentVerificationState === 'verifying'
-                      ? 'Verificando acreditaciÃ³n del pago...'
+                      ? 'Verificando acreditación del pago...'
                       : paymentVerificationState === 'unavailable'
-                      ? 'No se pudo confirmar la acreditaciÃ³n ahora'
-                      : 'Pago recibido â€” confirmando acreditaciÃ³n'
+                      ? 'No se pudo confirmar la acreditación ahora'
+                      : 'Pago recibido — confirmando acreditación'
                     : paymentReturnStatus === 'pendiente'
-                    ? 'Pago pendiente de acreditaciÃ³n'
+                    ? 'Pago pendiente de acreditación'
                     : 'Pago cancelado'}
                 </strong>
                 <span>
                   {paymentReturnStatus === 'aprobado'
                     ? paymentVerificationState === 'confirmed_active'
-                      ? 'Confirmamos tu pago en el servidor de VEL. Ya puedes conectar tus telÃ©fonos y transferir datos.'
+                      ? 'Confirmamos tu pago en el servidor de VEL. Ya puedes conectar tus teléfonos y transferir datos.'
                       : paymentVerificationState === 'verifying'
-                      ? 'Estamos consultando el estado real de tu suscripciÃ³n en el servidor antes de habilitar la operaciÃ³n.'
+                      ? 'Estamos consultando el estado real de tu suscripción en el servidor antes de habilitar la operación.'
                       : paymentVerificationState === 'unavailable'
-                      ? 'El servidor no pudo verificar el estado en este momento. Toca "Verificar acreditaciÃ³n ahora" en unos segundos.'
-                      : 'Mercado Pago devolviÃ³ el retorno del pago, pero la acreditaciÃ³n todavÃ­a figura pendiente en el servidor o este dispositivo aÃºn no estÃ¡ vinculado a tu cuenta.'
+                      ? 'El servidor no pudo verificar el estado en este momento. Toca "Verificar acreditación ahora" en unos segundos.'
+                      : 'Mercado Pago devolvió el retorno del pago, pero la acreditación todavía figura pendiente en el servidor o este dispositivo aún no está vinculado a tu cuenta.'
                     : paymentReturnStatus === 'pendiente'
-                    ? 'En cuanto Mercado Pago confirme tu pago, la suscripciÃ³n quedarÃ¡ habilitada en el servidor.'
+                    ? 'En cuanto Mercado Pago confirme tu pago, la suscripción quedará habilitada en el servidor.'
                     : 'No se completó el cobro. Puedes reintentar desde el portal de VEL.'}
                 </span>
               </div>
@@ -1257,7 +1257,7 @@ export function App() {
                   {(isReactivating || paymentVerificationState === 'verifying') && (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   )}
-                  <span>Verificar acreditaciÃ³n ahora</span>
+                  <span>Verificar acreditación ahora</span>
                 </button>
               )}
             </div>
@@ -1292,9 +1292,9 @@ export function App() {
                 <span className="text-xs font-bold uppercase tracking-widest text-[#00CFE8] block">
                   Paso 1 de 3
                 </span>
-                <h1 className="text-xl font-extrabold text-white">Instala VEL en tu telÃ©fono</h1>
+                <h1 className="text-xl font-extrabold text-white">Instala VEL en tu teléfono</h1>
                 <p className="text-sm text-[#CBD5E1] leading-relaxed">
-                  AsÃ­ tendrÃ¡s el Ã­cono de VEL en tu pantalla principal como cualquier aplicaciÃ³n y se abrirÃ¡ directo sin pasos extra.
+                  Así tendrás el ícono de VEL en tu pantalla principal como cualquier aplicación y se abrirá directo sin pasos extra.
                 </p>
               </div>
 
@@ -1303,7 +1303,7 @@ export function App() {
               {pwa.isIOS && (
                 <div className="p-3.5 rounded-2xl bg-[#0B1220] border border-[#22324C] text-left text-xs text-[#CBD5E1] space-y-1">
                   <p className="font-bold text-white">En iPhone / Safari:</p>
-                  <p>1. Toca Compartir Â· 2. Elige "Agregar a inicio".</p>
+                  <p>1. Toca Compartir · 2. Elige "Agregar a inicio".</p>
                 </div>
               )}
 
@@ -1318,16 +1318,16 @@ export function App() {
           </div>
         )}
 
-        {/* PASO 2: ELEGIR QUÃ‰ TELÃ‰FONO ES ESTE */}
+        {/* PASO 2: ELEGIR QUÉ TELÉFONO ES ESTE */}
         {!isLoading && currentStep === 'CHOOSE_ROLE' && (
           <div className="flex-1 flex flex-col justify-center max-w-lg mx-auto w-full space-y-5 py-2">
             <div className="text-center space-y-2">
               <div className="w-14 h-14 rounded-2xl bg-[#111C2E] border border-[#22324C] flex items-center justify-center mx-auto">
                 <VelLogo className="w-9 h-9" />
               </div>
-              <h1 className="text-xl font-extrabold text-white">Â¿QuÃ© telÃ©fono es este?</h1>
+              <h1 className="text-xl font-extrabold text-white">¿Qué teléfono es este?</h1>
               <p className="text-sm text-[#CBD5E1] leading-relaxed">
-                VEL usa dos telÃ©fonos: uno principal en casa que guarda tus copias y tu telÃ©fono diario que envÃ­a fotos, archivos y notas.
+                VEL usa dos teléfonos: uno principal en casa que guarda tus copias y tu teléfono diario que envía fotos, archivos y notas.
               </p>
             </div>
 
@@ -1353,10 +1353,10 @@ export function App() {
                 </div>
                 <div className="space-y-1">
                   <span className="text-base font-extrabold text-white block">
-                    VEL CORE â€” TelÃ©fono principal (en casa)
+                    VEL CORE — Teléfono principal (en casa)
                   </span>
                   <span className="text-xs text-[#CBD5E1] block leading-relaxed">
-                    Guarda una copia segura de tus fotos, archivos y notas. Configura este telÃ©fono primero.
+                    Guarda una copia segura de tus fotos, archivos y notas. Configura este teléfono primero.
                   </span>
                 </div>
               </button>
@@ -1376,10 +1376,10 @@ export function App() {
                 </div>
                 <div className="space-y-1">
                   <span className="text-base font-extrabold text-white block">
-                    VEL MÃ“VIL â€” TelÃ©fono diario (contigo)
+                    VEL MÓVIL — Teléfono diario (contigo)
                   </span>
                   <span className="text-xs text-[#CBD5E1] block leading-relaxed">
-                    EnvÃ­a tus fotos, archivos y notas a tu VEL CORE. TÃº decides si los borras de aquÃ­ o los conservas.
+                    Envía tus fotos, archivos y notas a tu VEL CORE. Tú decides si los borras de aquí o los conservas.
                   </span>
                 </div>
               </button>
@@ -1388,7 +1388,7 @@ export function App() {
           </div>
         )}
 
-        {/* PASO 3: CONECTAR AMBOS TELÃ‰FONOS CON UN SOLO CÃ“DIGO */}
+        {/* PASO 3: CONECTAR AMBOS TELÉFONOS CON UN SOLO CÓDIGO */}
         {!isLoading && currentStep === 'PAIRING_STEP' && identity && (
           <div className="flex-1 flex flex-col justify-center max-w-md mx-auto w-full space-y-5 py-2">
             <div className="p-6 rounded-3xl bg-[#111C2E] border border-[#22324C] shadow-2xl space-y-5">
@@ -1403,12 +1403,12 @@ export function App() {
                 </button>
                 <div>
                   <h1 className="text-lg font-extrabold text-white">
-                    {isCore ? 'Conecta tu VEL MÃ“VIL' : 'Conecta con tu VEL CORE'}
+                    {isCore ? 'Conecta tu VEL MÓVIL' : 'Conecta con tu VEL CORE'}
                   </h1>
                   <p className="text-xs text-[#94A3B8]">
                     {isCore
-                      ? 'Escribe este cÃ³digo en tu otro telÃ©fono'
-                      : 'Ingresa el cÃ³digo de 6 dÃ­gitos que muestra tu VEL CORE'}
+                      ? 'Escribe este código en tu otro teléfono'
+                      : 'Ingresa el código de 6 dígitos que muestra tu VEL CORE'}
                   </p>
                 </div>
               </div>
@@ -1447,21 +1447,21 @@ export function App() {
                       {relaySnap.revocationStatus === 'UNKNOWN'
                         ? 'ESTADO DESCONOCIDO'
                         : relaySnap.revocationStatus === 'CONFIRMED'
-                        ? 'MÃ³vil anterior revocado'
-                        : 'REVOCACIÃ“N PENDIENTE'}
+                        ? 'Móvil anterior revocado'
+                        : 'REVOCACIÓN PENDIENTE'}
                     </strong>
                     <span>
                       {relaySnap.revocationDetail ||
                         (relaySnap.revocationStatus === 'UNKNOWN'
-                          ? 'No se obtuvo confirmaciÃ³n del servidor.'
-                          : 'El mÃ³vil anterior estÃ¡ desconectado; su acceso quedÃ³ bloqueado en el servidor.')}
+                          ? 'No se obtuvo confirmación del servidor.'
+                          : 'El móvil anterior está desconectado; su acceso quedó bloqueado en el servidor.')}
                     </span>
                   </div>
                 )}
 
               {isPreviewRelayBlocked && (
                 <div className="p-3.5 rounded-2xl bg-[#00CFE8]/10 border border-[#00CFE8]/35 text-xs text-[#E2E8F0] space-y-2">
-                  <strong className="block text-white">Vista previa â€” Relay de producciÃ³n deshabilitado</strong>
+                  <strong className="block text-white">Vista previa — Relay de producción deshabilitado</strong>
                   <p className="leading-relaxed text-[#CBD5E1]">
                     {relayConfig.message || PREVIEW_RELAY_DISABLED_NOTICE}
                   </p>
@@ -1489,12 +1489,12 @@ export function App() {
                   relaySnap.pairingSession.stage === 'OFFERING' &&
                   pairingCountdown > 0 ? (
                     <div className="p-5 rounded-2xl bg-[#0B1220] border border-[#00CFE8]/40 space-y-3">
-                      <span className="text-xs text-[#94A3B8] block">CÃ³digo de conexiÃ³n</span>
+                      <span className="text-xs text-[#94A3B8] block">Código de conexión</span>
                       <div className="text-4xl font-black tracking-[0.22em] text-[#00CFE8] font-mono select-all">
                         {relaySnap.pairingSession.code}
                       </div>
                       <p className="text-xs text-[#94A3B8]">
-                        VÃ¡lido por {Math.floor(pairingCountdown / 60)}:
+                        Válido por {Math.floor(pairingCountdown / 60)}:
                         {String(pairingCountdown % 60).padStart(2, '0')} min
                       </p>
                       <div className="flex gap-2 pt-1">
@@ -1513,7 +1513,7 @@ export function App() {
                           className="flex-1 min-h-[44px] rounded-xl bg-[#18263E] hover:bg-[#22324C] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <RefreshCw className="w-4 h-4 text-[#00CFE8]" />
-                          <span>Nuevo cÃ³digo</span>
+                          <span>Nuevo código</span>
                         </button>
                       </div>
                     </div>
@@ -1528,22 +1528,22 @@ export function App() {
                         )}
                       <p className="text-xs text-[#CBD5E1]">
                         {isPreviewRelayBlocked
-                          ? 'La conexiÃ³n en vivo con el Relay estÃ¡ disponible desde la aplicaciÃ³n publicada en el dominio oficial de Cloudflare.'
+                          ? 'La conexión en vivo con el Relay está disponible desde la aplicación publicada en el dominio oficial de Cloudflare.'
                           : isSubscriptionBlocked
-                          ? 'Se requiere una suscripciÃ³n activa para generar el cÃ³digo.'
+                          ? 'Se requiere una suscripción activa para generar el código.'
                           : !isSubscriptionVerifiedActive &&
                             (relaySnap.connectionState === 'AUTHENTICATED' ||
                               relaySnap.connectionState === 'LINKED')
-                          ? 'Se requiere verificar una suscripciÃ³n activa en el servidor para generar el cÃ³digo.'
+                          ? 'Se requiere verificar una suscripción activa en el servidor para generar el código.'
                           : hasBlockingPairingError
-                          ? 'No se pudo generar el cÃ³digo automÃ¡ticamente.'
+                          ? 'No se pudo generar el código automáticamente.'
                           : isPairingCodeExpired
-                          ? 'El cÃ³digo expirÃ³ (dura 5 minutos). Genera uno nuevo cuando estÃ©s listo.'
+                          ? 'El código expiró (dura 5 minutos). Genera uno nuevo cuando estés listo.'
                           : relaySnap.pairingSession?.stage === 'CANCELLED'
-                          ? 'La sesiÃ³n de emparejamiento se cancelÃ³. Genera un nuevo cÃ³digo para reintentar.'
+                          ? 'La sesión de emparejamiento se canceló. Genera un nuevo código para reintentar.'
                           : relaySnap.connectionState === 'AUTHENTICATED' ||
                             relaySnap.connectionState === 'LINKED'
-                          ? 'Generando cÃ³digo...'
+                          ? 'Generando código...'
                           : 'Conectando con el servidor VEL...'}
                       </p>
                       <button
@@ -1556,7 +1556,7 @@ export function App() {
                         onClick={handleManualNewPairingCode}
                         className="w-full min-h-[44px] rounded-xl bg-[#00CFE8] disabled:opacity-50 disabled:cursor-not-allowed text-[#0B1220] font-bold text-xs cursor-pointer"
                       >
-                        Generar cÃ³digo ahora
+                        Generar código ahora
                       </button>
                     </div>
                   )}
@@ -1623,15 +1623,15 @@ export function App() {
           </div>
         )}
 
-        {/* PASO 4: PANEL DIARIO LIMPIO (VEL CORE O VEL MÃ“VIL) */}
+        {/* PASO 4: PANEL DIARIO LIMPIO (VEL CORE O VEL MÓVIL) */}
         {!isLoading && currentStep === 'HOME' && identity && (
           <div className="flex-1 flex flex-col space-y-4 pb-24 sm:pb-8">
-            {/* Aviso si el telÃ©fono estÃ¡ pendiente de nube */}
+            {/* Aviso si el teléfono está pendiente de nube */}
             {identity.registrationStatus === 'pending_local' && (
               <div className="p-4 rounded-2xl bg-[#F59E0B]/15 border border-[#F59E0B]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="text-xs text-[#FCD34D] space-y-0.5">
                   <strong className="block">Enlace en la nube pendiente</strong>
-                  <span>{setupError || 'Activa la conexiÃ³n para enlazar ambos telÃ©fonos.'}</span>
+                  <span>{setupError || 'Activa la conexión para enlazar ambos teléfonos.'}</span>
                 </div>
                 <button
                   type="button"
@@ -1648,15 +1648,15 @@ export function App() {
               <div className="p-4 rounded-2xl bg-[#EF4444]/15 border border-[#EF4444]/40 flex items-start gap-3">
                 <AlertTriangle className="w-5 h-5 text-[#EF4444] shrink-0 mt-0.5" />
                 <div className="text-xs text-[#FCA5A5] space-y-2">
-                  <strong className="block text-sm text-white">Este telÃ©fono fue desvinculado</strong>
+                  <strong className="block text-sm text-white">Este teléfono fue desvinculado</strong>
                   <p>
-                    Tus archivos locales siguen aquÃ­, pero necesitas volver a vincularlo o cambiar su funciÃ³n en Opciones.
+                    Tus archivos locales siguen aquí, pero necesitas volver a vincularlo o cambiar su función en Opciones.
                   </p>
                 </div>
               </div>
             )}
 
-            {/* Estado de revocaciÃ³n en VEL CORE cuando el mÃ³vil anterior estÃ¡ desconectado o sin confirmaciÃ³n */}
+            {/* Estado de revocación en VEL CORE cuando el móvil anterior está desconectado o sin confirmación */}
             {isCore &&
               !isRevoked &&
               (relaySnap.revocationStatus === 'PENDING' ||
@@ -1678,19 +1678,19 @@ export function App() {
                     <strong className="block text-sm text-white">
                       {relaySnap.revocationStatus === 'UNKNOWN'
                         ? 'ESTADO DESCONOCIDO'
-                        : 'REVOCACIÃ“N PENDIENTE'}
+                        : 'REVOCACIÓN PENDIENTE'}
                     </strong>
                     <p className="leading-relaxed">
                       {relaySnap.revocationDetail ||
                         (relaySnap.revocationStatus === 'UNKNOWN'
-                          ? 'No se pudo confirmar la revocaciÃ³n en el servidor. No se afirma que el mÃ³vil anterior haya sido revocado.'
-                          : 'El mÃ³vil anterior estaba desconectado. El servidor registrÃ³ el bloqueo para cuando intente conectarse.')}
+                          ? 'No se pudo confirmar la revocación en el servidor. No se afirma que el móvil anterior haya sido revocado.'
+                          : 'El móvil anterior estaba desconectado. El servidor registró el bloqueo para cuando intente conectarse.')}
                     </p>
                   </div>
                 </div>
               )}
 
-            {/* Aviso comercial sin borrar nada local ni revocar vinculaciÃ³n */}
+            {/* Aviso comercial sin borrar nada local ni revocar vinculación */}
             {!isRevoked && isSubscriptionBlocked && (
               <div className="p-4 rounded-2xl bg-[#F59E0B]/15 border border-[#F59E0B]/45 space-y-3">
                 <div className="flex items-start gap-3">
@@ -1723,7 +1723,7 @@ export function App() {
               </div>
             )}
 
-            {/* Tarjeta de estado de conexiÃ³n */}
+            {/* Tarjeta de estado de conexión */}
             {!isRevoked && identity.registrationStatus !== 'pending_local' && (
               <div
                 className={`p-4 rounded-2xl border flex items-center justify-between gap-3 ${
@@ -1767,29 +1767,29 @@ export function App() {
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-white truncate">
                       {isPreviewRelayBlocked
-                        ? 'Vista previa â€” Relay de producciÃ³n deshabilitado'
+                        ? 'Vista previa — Relay de producción deshabilitado'
                         : connectionDisplay.code === 'SIN_CONEXION'
-                        ? 'SIN CONEXIÃ“N â€” guardado localmente hasta que decidas reintentar'
+                        ? 'SIN CONEXIÓN — guardado localmente hasta que decidas reintentar'
                         : connectionDisplay.code === 'CONECTANDO'
                         ? 'CONECTANDO con el servidor VEL...'
                         : connectionDisplay.code === 'ESTADO_DESCONOCIDO'
-                        ? 'ESTADO DESCONOCIDO â€” no se pudo confirmar la conexiÃ³n con el servidor'
+                        ? 'ESTADO DESCONOCIDO — no se pudo confirmar la conexión con el servidor'
                         : isPeerOnline
                         ? isCore
-                          ? 'CONECTADO con tu VEL MÃ“VIL'
+                          ? 'CONECTADO con tu VEL MÓVIL'
                           : 'CONECTADO con tu VEL CORE'
                         : isPaired
                         ? isCore
-                          ? 'CONECTADO al servidor Â· esperando a tu VEL MÃ“VIL'
-                          : 'CONECTADO al servidor Â· VEL CORE no estÃ¡ en lÃ­nea'
+                          ? 'CONECTADO al servidor · esperando a tu VEL MÓVIL'
+                          : 'CONECTADO al servidor · VEL CORE no está en línea'
                         : isCore
-                        ? 'AÃºn no vinculaste un VEL MÃ“VIL'
-                        : 'ConÃ©ctate a tu VEL CORE para enviar copias'}
+                        ? 'Aún no vinculaste un VEL MÓVIL'
+                        : 'Conéctate a tu VEL CORE para enviar copias'}
                     </p>
                     <p className="text-xs text-[#94A3B8]">
                       {isPreviewRelayBlocked ? (
                         <>
-                          La conexiÃ³n en vivo con el Relay estÃ¡ disponible desde la aplicaciÃ³n publicada en{' '}
+                          La conexión en vivo con el Relay está disponible desde la aplicación publicada en{' '}
                           <a
                             href={OFFICIAL_CLOUDFLARE_APP_URL}
                             target="_blank"
@@ -1801,9 +1801,9 @@ export function App() {
                           .
                         </>
                       ) : isMovil ? (
-                        'Los elementos pendientes permanecen aquÃ­ hasta que toques Reintentar.'
+                        'Los elementos pendientes permanecen aquí hasta que toques Reintentar.'
                       ) : (
-                        `${transferSnap.stats.itemCount} respaldo(s) guardados en este telÃ©fono`
+                        `${transferSnap.stats.itemCount} respaldo(s) guardados en este teléfono`
                       )}
                     </p>
                   </div>
@@ -1832,7 +1832,7 @@ export function App() {
             {/* Progreso entrante en VEL CORE */}
             {isCore && transferSnap.incomingProgress.length > 0 && (
               <div className="p-4 rounded-2xl bg-[#111C2E] border border-[#00CFE8]/40 space-y-2">
-                <p className="text-xs font-bold text-[#00CFE8]">Recibiendo desde tu VEL MÃ“VIL...</p>
+                <p className="text-xs font-bold text-[#00CFE8]">Recibiendo desde tu VEL MÓVIL...</p>
                 {transferSnap.incomingProgress.map((inc) => (
                   <div key={inc.itemId} className="space-y-1">
                     <div className="flex justify-between text-xs text-white">
@@ -1850,7 +1850,7 @@ export function App() {
               </div>
             )}
 
-            {/* Acciones rÃ¡pidas en escritorio o parte superior de lista */}
+            {/* Acciones rápidas en escritorio o parte superior de lista */}
             <input
               ref={mediaInputRef}
               type="file"
@@ -1877,7 +1877,7 @@ export function App() {
                     className="min-h-[68px] p-3 rounded-2xl bg-[#00CFE8] hover:bg-[#00b8ce] flex flex-col items-center justify-center gap-1.5 text-xs font-extrabold text-[#0B1220] cursor-pointer active:scale-[0.98]"
                   >
                     <Camera className="w-5 h-5" />
-                    <span>CÃ¡mara VEL</span>
+                    <span>Cámara VEL</span>
                   </button>
                   <button
                     type="button"
@@ -1885,7 +1885,7 @@ export function App() {
                     className="min-h-[68px] p-3 rounded-2xl bg-[#111C2E] hover:bg-[#18263E] border border-[#00CFE8]/35 flex flex-col items-center justify-center gap-1.5 text-xs font-bold text-white cursor-pointer active:scale-[0.98]"
                   >
                     <ImageIcon className="w-5 h-5 text-[#00CFE8]" />
-                    <span>GalerÃ­a</span>
+                    <span>Galería</span>
                   </button>
                   <button
                     type="button"
@@ -1912,7 +1912,7 @@ export function App() {
                 >
                   <span className="flex items-center gap-2">
                     <Phone className="w-4 h-4 text-[#00CFE8]" />
-                    <span>TelefonÃ­a, contactos y registro de llamadas</span>
+                    <span>Telefonía, contactos y registro de llamadas</span>
                   </span>
                   <span className="text-[11px] font-semibold text-[#94A3B8]">tel / WhatsApp / CORE</span>
                 </button>
@@ -1937,11 +1937,11 @@ export function App() {
                 ? [
                     { id: 'all', label: 'Todo' },
                     { id: 'pending', label: 'Pendientes' },
-                    { id: 'synced', label: 'En CORE âœ“' }
+                    { id: 'synced', label: 'En CORE ✓' }
                   ]
                 : [
                     { id: 'all', label: 'Todo' },
-                    { id: 'media', label: 'Fotos y vÃ­deos' },
+                    { id: 'media', label: 'Fotos y vídeos' },
                     { id: 'file', label: 'Archivos' },
                     { id: 'note', label: 'Notas' }
                   ]
@@ -1968,12 +1968,12 @@ export function App() {
               <div className="flex-1 min-h-[200px] p-8 rounded-3xl bg-[#111C2E]/60 border border-dashed border-[#22324C] flex flex-col items-center justify-center text-center space-y-2">
                 <Shield className="w-8 h-8 text-[#64748B]" />
                 <p className="text-sm font-bold text-white">
-                  {isMovil ? 'TodavÃ­a no guardaste nada aquÃ­' : 'AÃºn no hay copias guardadas'}
+                  {isMovil ? 'Todavía no guardaste nada aquí' : 'Aún no hay copias guardadas'}
                 </p>
                 <p className="text-xs text-[#94A3B8] max-w-xs leading-relaxed">
                   {isMovil
-                    ? 'Elige una foto, vÃ­deo, archivo o nota arriba. Se guardarÃ¡ aquÃ­ en este telÃ©fono y podrÃ¡s enviarlo a tu VEL CORE cuando estÃ© conectado y con suscripciÃ³n activa.'
-                    : 'Cuando envÃ­es fotos, archivos o notas desde tu VEL MÃ“VIL, aparecerÃ¡n guardados aquÃ­.'}
+                    ? 'Elige una foto, vídeo, archivo o nota arriba. Se guardará aquí en este teléfono y podrás enviarlo a tu VEL CORE cuando esté conectado y con suscripción activa.'
+                    : 'Cuando envíes fotos, archivos o notas desde tu VEL MÓVIL, aparecerán guardados aquí.'}
                 </p>
               </div>
             ) : (
@@ -1998,7 +1998,7 @@ export function App() {
                             <p className="text-sm font-bold text-white truncate">{item.title}</p>
                             <div className="flex items-center gap-2 text-xs text-[#94A3B8] flex-wrap">
                               <span>{formatBytesHuman(item.sizeBytes)}</span>
-                              <span>Â·</span>
+                              <span>·</span>
                               <span>
                                 {new Date(item.createdAt).toLocaleDateString('es-AR', {
                                   day: '2-digit',
@@ -2029,8 +2029,8 @@ export function App() {
                               type="button"
                               onClick={() => setConfirmDeleteId(item.id)}
                               className="min-w-[44px] min-h-[44px] rounded-xl bg-[#0B1220] hover:bg-[#EF4444]/15 border border-[#22324C] hover:border-[#EF4444]/40 text-[#94A3B8] hover:text-[#EF4444] flex items-center justify-center cursor-pointer"
-                              aria-label={isMovil ? 'Borrar de este mÃ³vil' : 'Eliminar'}
-                              title={isMovil ? 'Borrar de este mÃ³vil' : 'Eliminar'}
+                              aria-label={isMovil ? 'Borrar de este móvil' : 'Eliminar'}
+                              title={isMovil ? 'Borrar de este móvil' : 'Eliminar'}
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -2038,7 +2038,7 @@ export function App() {
                         </div>
                       </div>
 
-                      {/* Estado de copia en MÃ“VIL */}
+                      {/* Estado de copia en MÓVIL */}
                       {isMovil && (
                         <div className="flex items-center justify-between gap-2 pt-0.5">
                           {item.syncStatus === 'synced' ? (
@@ -2074,8 +2074,8 @@ export function App() {
                                   : item.syncStatus === 'error'
                                   ? 'Error al enviar'
                                   : isPeerOnline
-                                  ? 'Pendiente â€” toca Reintentar para enviar'
-                                  : 'SIN CONEXIÃ“N â€” guardado localmente'}
+                                  ? 'Pendiente — toca Reintentar para enviar'
+                                  : 'SIN CONEXIÓN — guardado localmente'}
                               </span>
                               {!isRevoked && (
                                 <button
@@ -2091,13 +2091,13 @@ export function App() {
                         </div>
                       )}
 
-                      {/* ConfirmaciÃ³n explÃ­cita de borrado */}
+                      {/* Confirmación explícita de borrado */}
                       {isConfirmingDelete && (
                         <div className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/35 space-y-2">
                           <p className="text-xs text-[#FCA5A5]">
                             {isMovil
-                              ? 'Â¿Borrar de este mÃ³vil? La copia que ya enviaste a VEL CORE seguirÃ¡ intacta.'
-                              : 'Â¿Eliminar permanentemente esta copia de VEL CORE?'}
+                              ? '¿Borrar de este móvil? La copia que ya enviaste a VEL CORE seguirá intacta.'
+                              : '¿Eliminar permanentemente esta copia de VEL CORE?'}
                           </p>
                           <div className="flex gap-2">
                             <button
@@ -2105,7 +2105,7 @@ export function App() {
                               onClick={() => void handleDeleteItem(item.id)}
                               className="flex-1 min-h-[44px] rounded-xl bg-[#EF4444] text-white font-bold text-xs cursor-pointer"
                             >
-                              {isMovil ? 'Borrar de este mÃ³vil' : 'SÃ­, eliminar'}
+                              {isMovil ? 'Borrar de este móvil' : 'Sí, eliminar'}
                             </button>
                             <button
                               type="button"
@@ -2155,7 +2155,7 @@ export function App() {
               type="text"
               value={noteTitle}
               onChange={(e) => setNoteTitle(e.target.value)}
-              placeholder="TÃ­tulo (opcional)"
+              placeholder="Título (opcional)"
               className="w-full h-12 px-3.5 rounded-2xl bg-[#0B1220] border border-[#22324C] focus:border-[#00CFE8] text-sm text-white outline-none"
             />
 
@@ -2163,7 +2163,7 @@ export function App() {
               rows={4}
               value={noteBody}
               onChange={(e) => setNoteBody(e.target.value)}
-              placeholder="Escribe aquÃ­ tu nota..."
+              placeholder="Escribe aquí tu nota..."
               className="w-full p-3.5 rounded-2xl bg-[#0B1220] border border-[#22324C] focus:border-[#00CFE8] text-sm text-white outline-none resize-none"
             />
 
@@ -2179,14 +2179,14 @@ export function App() {
               {isSavingNote
                 ? 'Guardando...'
                 : isMovil
-                ? 'Guardar aquÃ­ y enviar al CORE'
+                ? 'Guardar aquí y enviar al CORE'
                 : 'Guardar en VEL CORE'}
             </button>
           </form>
         </div>
       )}
 
-      {/* ConfirmaciÃ³n previa de contenido recibido mediante Web Share Target */}
+      {/* Confirmación previa de contenido recibido mediante Web Share Target */}
       {pendingSharedBatch && (
         <div className="fixed inset-0 z-[95] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
           <div className="w-full sm:max-w-lg bg-[#111C2E] border-t sm:border border-[#22324C] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 max-h-[90dvh] flex flex-col shadow-2xl">
@@ -2202,7 +2202,7 @@ export function App() {
                     Contenido recibido en VEL
                   </h3>
                   <p className="text-xs text-[#94A3B8]">
-                    Guardado temporalmente solo en este telÃ©fono. Confirma antes de transferirlo.
+                    Guardado temporalmente solo en este teléfono. Confirma antes de transferirlo.
                   </p>
                 </div>
               </div>
@@ -2232,7 +2232,7 @@ export function App() {
               {pendingSharedBatch.files.length > 0 && (
                 <div className="space-y-1.5">
                   <p className="text-xs font-bold text-[#94A3B8]">
-                    Archivos recibidos ({pendingSharedBatch.files.length} Â·{' '}
+                    Archivos recibidos ({pendingSharedBatch.files.length} ·{' '}
                     {formatBytesHuman(pendingSharedBatch.totalBytes)})
                   </p>
                   {pendingSharedBatch.files.map((file, idx) => (
@@ -2253,7 +2253,7 @@ export function App() {
 
               {pendingSharedBatch.notes.length === 0 && pendingSharedBatch.files.length === 0 && (
                 <p className="text-xs text-[#FCA5A5]">
-                  No quedaron elementos vÃ¡lidos para guardar tras revisar los lÃ­mites de tamaÃ±o.
+                  No quedaron elementos válidos para guardar tras revisar los límites de tamaño.
                 </p>
               )}
             </div>
@@ -2289,7 +2289,7 @@ export function App() {
       {/* Visor de elemento */}
       <ItemPreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />
 
-      {/* CÃ¡mara propia de VEL MÃ“VIL */}
+      {/* Cámara propia de VEL MÓVIL */}
       {isMovil && (
         <CameraCaptureModal
           open={showCameraModal}
@@ -2298,7 +2298,7 @@ export function App() {
         />
       )}
 
-      {/* TelefonÃ­a voluntaria y registro de llamadas en VEL MÃ“VIL */}
+      {/* Telefonía voluntaria y registro de llamadas en VEL MÓVIL */}
       {isMovil && (
         <CallRecordModal
           open={showCallModal}
@@ -2346,7 +2346,7 @@ export function App() {
           }}
           onRefreshAccountStatus={async () => {
             if (!auth.currentUser) {
-              return { success: false, error: 'Inicia sesiÃ³n con tu correo primero.' };
+              return { success: false, error: 'Inicia sesión con tu correo primero.' };
             }
             try {
               const token = await auth.currentUser.getIdToken(true);
@@ -2382,7 +2382,7 @@ export function App() {
           }}
           onDeactivateAccount={async (confirmText) => {
             if (!auth.currentUser) {
-              return { success: false, error: 'Debes iniciar sesiÃ³n primero.' };
+              return { success: false, error: 'Debes iniciar sesión primero.' };
             }
             const deactivatedUid = auth.currentUser.uid;
             let res;
@@ -2437,14 +2437,14 @@ export function App() {
                 persistedInFirestore: false,
                 disconnectedLive: false,
                 revocationStatus: 'UNKNOWN',
-                error: 'ESTADO DESCONOCIDO: no hay mÃ³vil vinculado para reemplazar.'
+                error: 'ESTADO DESCONOCIDO: no hay móvil vinculado para reemplazar.'
               };
             }
             return relayClientRef.current!.replacePairedMobile(identity.pairedPeerDeviceId);
           }}
           onUnlinkPeer={async () => {
             if (!identity.pairedPeerDeviceId) {
-              return { success: false, error: 'No hay mÃ³vil vinculado.' };
+              return { success: false, error: 'No hay móvil vinculado.' };
             }
             const res = await relayClientRef.current!.revokePairedTerminal(identity.pairedPeerDeviceId);
             return { success: res.success, error: res.error };
