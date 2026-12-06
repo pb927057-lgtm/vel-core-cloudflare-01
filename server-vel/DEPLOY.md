@@ -7,7 +7,7 @@ Un canal WebSocket persistente para conectar **VEL CORE** y **VEL MÓVIL** en ti
 El Relay de VEL es **directo y sin nube para tus archivos**:
 - Nunca almacena fotos, videos, notas ni archivos en disco, Firebase ni Render (transporte exclusivo en memoria RAM).
 - Autentica cada dispositivo verificando **Firebase ID Token** y las vinculaciones y suscripciones reales en **Cloud Firestore**.
-- Si el destinatario está desconectado, no guarda copias en la nube ni crea colas diferidas; notifica `RECIPIENT_OFFLINE` y el usuario conserva el elemento en estado *Pendiente* en VEL MÓVIL para reintentar manualmente cuando VEL CORE esté conectado.
+- Si el destinatario está desconectado, no guarda copias en la nube ni crea colas diferidas. MÓVIL informa `RECIPIENT_OFFLINE` y no persiste el contenido; el usuario debe volver a seleccionar o capturar el elemento cuando VEL CORE esté conectado.
 
 ---
 
