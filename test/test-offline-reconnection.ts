@@ -549,11 +549,17 @@ async function runTests() {
       return originalCoreSend(payload);
     };
 
-    await movManager.addNote('Nota ACK perdido', 'Contenido único sin duplicar');
+    let ackLossReported = false;
+    try {
+      await movManager.addNote('Nota ACK perdido', 'Contenido único sin duplicar');
+    } catch (err: any) {
+      ackLossReported = String(err?.message || '').includes('ESTADO DESCONOCIDO');
+    }
     assert(
-      coreManager.getSnapshot().items.filter((i) => i.title === 'Nota ACK perdido').length === 1 &&
+      ackLossReported &&
+        coreManager.getSnapshot().items.filter((i) => i.title === 'Nota ACK perdido').length === 1 &&
         movManager.getSnapshot().items.every((i) => i.title !== 'Nota ACK perdido'),
-      'CORE recibió la nota; al perderse el ACK, MÓVIL descarta el contenido y no conserva una cola'
+      'CORE recibió la nota; MÓVIL informa estado desconocido y descarta el contenido sin conservar una cola'
     );
 
     // Restaurar red en MÓVIL: no debe reenviar automáticamente ni duplicar contenido.
