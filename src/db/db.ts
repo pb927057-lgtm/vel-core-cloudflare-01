@@ -26,6 +26,36 @@ export interface VelStorageAdapter {
   saveLink(record: DeviceLinkRecord): Promise<void>;
 }
 
+export interface VelSharedInboxFile {
+  name: string;
+  type: string;
+  size: number;
+  blob: Blob;
+}
+
+export interface VelSharedInboxRecord {
+  id: string;
+  status: 'pending_review' | 'error';
+  receivedAt: number;
+  title: string;
+  text: string;
+  url: string;
+  files: VelSharedInboxFile[];
+  totalBytes: number;
+  errorMessage?: string;
+  source?: string;
+  dedupeSignature?: string;
+}
+
+export interface VelSharedInboxStorageAdapter {
+  putSharedInboxEntry(record: VelSharedInboxRecord): Promise<void>;
+  getSharedInboxEntry(id: string): Promise<VelSharedInboxRecord | null>;
+  getAllSharedInboxEntries(): Promise<VelSharedInboxRecord[]>;
+  deleteSharedInboxEntry(id: string): Promise<void>;
+  deleteSharedInboxEntries(ids: string[]): Promise<number>;
+  clearSharedInbox(): Promise<number>;
+}
+
 export interface VelUnifiedStorageAdapter extends VelStorageAdapter {
   putItem(record: VelVaultItemRecord): Promise<void>;
   getItem(id: string): Promise<VelVaultItemRecord | null>;
@@ -46,9 +76,10 @@ export const STORE_VAULT_FILES = 'vault_files';
 export const STORE_VAULT_CHUNKS = 'vault_chunks';
 export const STORE_ITEMS = 'vel_items';
 export const STORE_INCOMING_CHUNKS = 'vel_incoming_chunks';
-export const VEL_DB_VERSION = 4;
+export const STORE_SHARED_INBOX = 'vel_shared_inbox';
+export const VEL_DB_VERSION: number = 5;
 
-export class VelDatabase implements VelUnifiedStorageAdapter {
+export class VelDatabase implements VelUnifiedStorageAdapter, VelSharedInboxStorageAdapter {
   private dbName: string;
   private dbVersion: number;
   private activeDb: IDBDatabase | null = null;
@@ -172,6 +203,10 @@ export class VelDatabase implements VelUnifiedStorageAdapter {
           if (!db.objectStoreNames.contains(STORE_INCOMING_CHUNKS)) {
             const incStore = db.createObjectStore(STORE_INCOMING_CHUNKS, { keyPath: 'chunkKey' });
             incStore.createIndex('by_itemId', 'itemId', { unique: false });
+          }
+          if (!db.objectStoreNames.contains(STORE_SHARED_INBOX)) {
+            const sharedStore = db.createObjectStore(STORE_SHARED_INBOX, { keyPath: 'id' });
+            sharedStore.createIndex('by_receivedAt', 'receivedAt', { unique: false });
           }
         } catch (upgradeErr) {
           try {
@@ -460,6 +495,92 @@ export class VelDatabase implements VelUnifiedStorageAdapter {
       };
       transaction.onerror = () => fail(transaction.error);
       transaction.onabort = () => fail(transaction.error || new Error('Borrado abortado.'));
+    });
+  }
+
+  // --- Bandeja temporal local v5 para Web Share Target (vel_shared_inbox) ---
+
+  async putSharedInboxEntry(record: VelSharedInboxRecord): Promise<void> {
+    await this.putInStore(STORE_SHARED_INBOX, record);
+  }
+
+  async getSharedInboxEntry(id: string): Promise<VelSharedInboxRecord | null> {
+    return this.getFromStore<VelSharedInboxRecord>(STORE_SHARED_INBOX, id);
+  }
+
+  async getAllSharedInboxEntries(): Promise<VelSharedInboxRecord[]> {
+    const rows = await this.getAllFromStore<VelSharedInboxRecord>(STORE_SHARED_INBOX);
+    rows.sort((a, b) => (a.receivedAt || 0) - (b.receivedAt || 0));
+    return rows;
+  }
+
+  async deleteSharedInboxEntry(id: string): Promise<void> {
+    await this.deleteFromStore(STORE_SHARED_INBOX, id);
+  }
+
+  async deleteSharedInboxEntries(ids: string[]): Promise<number> {
+    const uniqueIds = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.length > 0)));
+    if (uniqueIds.length === 0) return 0;
+
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let deleted = 0;
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err instanceof Error ? err : new Error(String(err || 'Error limpiando bandeja compartida.')));
+      };
+
+      const transaction = db.transaction(STORE_SHARED_INBOX, 'readwrite');
+      const store = transaction.objectStore(STORE_SHARED_INBOX);
+
+      for (const id of uniqueIds) {
+        const req = store.delete(id);
+        req.onsuccess = () => {
+          deleted++;
+        };
+        req.onerror = () => fail(req.error);
+      }
+
+      transaction.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        resolve(deleted);
+      };
+      transaction.onerror = () => fail(transaction.error);
+      transaction.onabort = () => fail(transaction.error || new Error('Limpieza de bandeja compartida abortada.'));
+    });
+  }
+
+  async clearSharedInbox(): Promise<number> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let count = 0;
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err instanceof Error ? err : new Error(String(err || 'Error vaciando bandeja compartida.')));
+      };
+
+      const transaction = db.transaction(STORE_SHARED_INBOX, 'readwrite');
+      const store = transaction.objectStore(STORE_SHARED_INBOX);
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        count = Number(countReq.result || 0);
+        const clearReq = store.clear();
+        clearReq.onerror = () => fail(clearReq.error);
+      };
+      countReq.onerror = () => fail(countReq.error);
+
+      transaction.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        resolve(count);
+      };
+      transaction.onerror = () => fail(transaction.error);
+      transaction.onabort = () => fail(transaction.error || new Error('Vaciado de bandeja compartida abortado.'));
     });
   }
 }

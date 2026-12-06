@@ -1,4 +1,3 @@
-
 import {
   buildBloggerCorsHeaders,
   isOriginAllowedForBlogger
@@ -315,7 +314,7 @@ export async function handleAccountRequest(
                 plan: subscriber.plan,
                 venceEl: subscriber.venceEl,
                 modalidadComercial: subscriber.modalidadComercial ?? 'manual_30d',
-                altaCompletadaEl: subscriber.altaCompletadaEl ?? subscriber.fechaAlta ?? null,
+                altaCompletadaEl: subscriber.altaCompletadaEl ?? null,
                 bajaSolicitadaEl: subscriber.bajaSolicitadaEl ?? null,
                 contratoV12Aceptado: contractAccepted
               }
@@ -410,7 +409,7 @@ export async function handleAccountRequest(
             plan: outcome.subscriber.plan,
             venceEl: outcome.subscriber.venceEl,
             modalidadComercial: outcome.subscriber.modalidadComercial ?? 'manual_30d',
-            altaCompletadaEl: outcome.subscriber.altaCompletadaEl ?? outcome.subscriber.fechaAlta ?? null,
+            altaCompletadaEl: outcome.subscriber.altaCompletadaEl ?? null,
             bajaSolicitadaEl: outcome.subscriber.bajaSolicitadaEl ?? null,
             contratoV12Aceptado: contractAccepted
           },
@@ -454,7 +453,10 @@ export async function handleAccountRequest(
               officialVersion: OFFICIAL_CONTRACT_VERSION,
               error: `La versión de contrato indicada no corresponde a la versión oficial vigente (${OFFICIAL_CONTRACT_VERSION}).`
             },
-            corsHeaders
+            {
+              ...corsHeaders,
+              'Cache-Control': 'no-store'
+            }
           );
         }
       }

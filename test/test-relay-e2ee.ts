@@ -12,18 +12,20 @@ import {
   isPrivateKeyProtected
 } from '../src/crypto/deviceCrypto';
 import { VelStorageAdapter } from '../src/db/db';
-import { setupNewDeviceIdentity } from '../src/services/deviceIdentityService';
+import { bindCommercialAccountToDevice, setupNewDeviceIdentity } from '../src/services/deviceIdentityService';
 import { VelRelayClient } from '../src/services/relayClient';
 import { VelRelayServer } from '../server-vel/relay-server';
-import { registerDeviceHandler } from '../netlify/functions/register-device';
-import { deviceSessionHandler } from '../netlify/functions/device-session';
-import { pairingConfirmHandler } from '../netlify/functions/pairing-confirm';
-import { revokeDeviceHandler } from '../netlify/functions/revoke-device';
-import { relayConfigHandler } from '../netlify/functions/relay-config';
+import { handleRegisterDevice } from '../functions/api/register-device';
+import { handleDeviceSession } from '../functions/api/device-session';
+import { handlePairingConfirm } from '../functions/api/pairing-confirm';
+import { handleRevokeDevice } from '../functions/api/revoke-device';
+import { handleRelayConfig } from '../functions/api/relay-config';
 import {
+  ConsumedSubscriptionPassRecord,
   DeviceTransactionContext,
   DeviceTransactionStore
-} from '../netlify/functions/shared/deviceAuthService';
+} from '../cloudflare/shared/deviceAuthService';
+import type { CloudflareEnv, SuscriptorAdminRecord } from '../cloudflare/shared/types';
 
 let passed = 0;
 let failed = 0;
@@ -95,6 +97,8 @@ function createInMemoryFirestoreDeviceStore() {
   const devices = new Map<string, DeviceRecord>();
   const links = new Map<string, DeviceLinkRecord>();
   const authorizations = new Map<string, AuthorizationRecord>();
+  const subscribers = new Map<string, SuscriptorAdminRecord>();
+  const consumedPasses = new Map<string, ConsumedSubscriptionPassRecord>();
 
   const store: DeviceTransactionStore = {
     async runTransaction<T>(fn: (ctx: DeviceTransactionContext) => Promise<T>): Promise<T> {
@@ -134,70 +138,106 @@ function createInMemoryFirestoreDeviceStore() {
           const current = authorizations.get(authorizationId);
           if (!current) throw new Error(`Missing auth ${authorizationId}`);
           authorizations.set(authorizationId, { ...current, ...patch });
+        },
+        async getConsumedSubscriptionPass(passId) {
+          const found = consumedPasses.get(passId);
+          return found ? { ...found } : null;
+        },
+        createConsumedSubscriptionPass(record) {
+          consumedPasses.set(record.passId, { ...record });
+        },
+        async getSubscriberInTx(uid) {
+          const found = subscribers.get(uid);
+          return found ? { ...found } : null;
         }
       };
       return fn(ctx);
+    },
+    async getSubscriber(uid) {
+      const found = subscribers.get(uid);
+      return found ? { ...found } : null;
+    },
+    async updateSubscriberStatus(uid, patch) {
+      const found = subscribers.get(uid);
+      if (found) subscribers.set(uid, { ...found, ...patch });
     }
   };
 
-  return { store, devices, links, authorizations };
+  return { store, devices, links, authorizations, subscribers, consumedPasses };
 }
 
 function makeVerifyTokenFn() {
   return async (authHeader?: string) => {
-    if (!authHeader || !authHeader.startsWith('Bearer valid-token-')) {
+    const raw = String(authHeader || '').replace(/^Bearer\s+/i, '').trim();
+    if (raw.startsWith('commercial-token-')) {
+      const uid = raw.replace('commercial-token-', '').trim();
+      return {
+        authenticated: true as const,
+        uid,
+        email: `${uid}@vel.test`,
+        claims: { firebase: { sign_in_provider: 'emailLink' } }
+      };
+    }
+    if (!raw.startsWith('valid-token-')) {
       return {
         authenticated: false as const,
         reason: 'invalid_token' as const,
         message: 'Token Firebase inválido o faltante.'
       };
     }
-    const uid = authHeader.replace('Bearer valid-token-', '').trim();
-    return { authenticated: true as const, uid, email: '' };
+    const uid = raw.replace('valid-token-', '').trim();
+    return {
+      authenticated: true as const,
+      uid,
+      email: '',
+      claims: { firebase: { sign_in_provider: 'anonymous' } }
+    };
   };
 }
 
 function makeFetchAdapter(dbMemory: ReturnType<typeof createInMemoryFirestoreDeviceStore>) {
   const verifyToken = makeVerifyTokenFn();
+  const env: CloudflareEnv = { VEL_ACTIVATION_SECRET: 'vel_relay_e2ee_test_secret_01' };
   return (async (url: RequestInfo | URL, init?: RequestInit) => {
     const target = String(url);
     const method = (init?.method || 'GET').toUpperCase();
     const headers = (init?.headers || {}) as Record<string, string>;
     const body = typeof init?.body === 'string' ? init.body : undefined;
+    const request = new Request(`https://proyecto-vel.pages.dev${target}`, { method, headers, body });
 
     if (target.startsWith('/api/register-device')) {
-      const res = await registerDeviceHandler(
-        { httpMethod: method, headers, body },
-        { verifyToken, hasDbCredentials: () => true, getDeviceStore: () => dbMemory.store }
+      return handleRegisterDevice(
+        { request, env },
+        {
+          verifyToken,
+          verifyCommercialToken: verifyToken,
+          hasDbCredentials: () => true,
+          getDeviceStore: () => dbMemory.store
+        }
       );
-      return new Response(res.body, { status: res.statusCode, headers: { 'Content-Type': 'application/json' } });
     }
     if (target.startsWith('/api/device-session')) {
-      const parsedUrl = new URL(target, 'https://proyecto-vel.netlify.app');
-      const res = await deviceSessionHandler(
+      return handleDeviceSession(
+        { request, env },
         {
-          httpMethod: method,
-          headers,
-          queryStringParameters: Object.fromEntries(parsedUrl.searchParams.entries()),
-          body
-        },
-        { verifyToken, hasDbCredentials: () => true, getDeviceStore: () => dbMemory.store }
+          verifyToken,
+          verifyCommercialToken: verifyToken,
+          hasDbCredentials: () => true,
+          getDeviceStore: () => dbMemory.store
+        }
       );
-      return new Response(res.body, { status: res.statusCode, headers: { 'Content-Type': 'application/json' } });
     }
     if (target.startsWith('/api/pairing-confirm')) {
-      const res = await pairingConfirmHandler(
-        { httpMethod: method, headers, body },
+      return handlePairingConfirm(
+        { request, env },
         { verifyToken, hasDbCredentials: () => true, getDeviceStore: () => dbMemory.store }
       );
-      return new Response(res.body, { status: res.statusCode, headers: { 'Content-Type': 'application/json' } });
     }
     if (target.startsWith('/api/revoke-device')) {
-      const res = await revokeDeviceHandler(
-        { httpMethod: method, headers, body },
+      return handleRevokeDevice(
+        { request, env },
         { verifyToken, hasDbCredentials: () => true, getDeviceStore: () => dbMemory.store }
       );
-      return new Response(res.body, { status: res.statusCode, headers: { 'Content-Type': 'application/json' } });
     }
     throw new Error(`Endpoint no esperado: ${target}`);
   }) as typeof fetch;
@@ -228,10 +268,13 @@ async function runTests() {
   const verifyToken = makeVerifyTokenFn();
 
   console.log('--- 0. Configuración de /api/relay-config ---');
-  const unconfRes = await relayConfigHandler({ httpMethod: 'GET' }, {});
-  const unconfJson = JSON.parse(unconfRes.body);
+  const unconfRes = await handleRelayConfig({
+    request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
+    env: {}
+  });
+  const unconfJson = await unconfRes.json();
   assert(
-    unconfRes.statusCode === 200 && unconfJson.configured === false && unconfJson.wssUrl === null,
+    unconfRes.status === 200 && unconfJson.configured === false && unconfJson.wssUrl === null,
     'Sin VEL_RELAY_WSS_URL en entorno de función, /api/relay-config reporta configured=false'
   );
 
@@ -247,8 +290,11 @@ async function runTests() {
   const port = await server.start();
   const wssUrl = `ws://127.0.0.1:${port}`;
 
-  const confRes = await relayConfigHandler({ httpMethod: 'GET' }, { VEL_RELAY_WSS_URL: 'wss://server-vel.onrender.com/' });
-  const confJson = JSON.parse(confRes.body);
+  const confRes = await handleRelayConfig({
+    request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
+    env: { VEL_RELAY_WSS_URL: 'wss://server-vel.onrender.com/' }
+  });
+  const confJson = await confRes.json();
   assert(
     confJson.configured === true && confJson.wssUrl === 'wss://server-vel.onrender.com',
     '/api/relay-config entrega URL WSS configurada limpia'
@@ -268,6 +314,16 @@ async function runTests() {
   const movStorage = createPersistentStorageStub();
   const coreUid = 'anon-core-uid-relay-1';
   const movUid = 'anon-mov-uid-relay-2';
+  const subUid = 'sub-relay-e2ee-1';
+  dbMemory.subscribers.set(subUid, {
+    uid: subUid,
+    email: `${subUid}@vel.test`,
+    estado: 'activo',
+    plan: 'Suscripción mensual VEL',
+    modalidadComercial: 'manual_30d',
+    fechaAlta: new Date(Date.now() - 5 * 86_400_000).toISOString(),
+    venceEl: new Date(Date.now() + 25 * 86_400_000).toISOString()
+  });
 
   const coreSetup = await setupNewDeviceIdentity('CORE', undefined, {
     storage: coreStorage,
@@ -280,6 +336,18 @@ async function runTests() {
     fetchFn: fetchAdapter
   });
   assert(coreSetup.success && movSetup.success, 'CORE y MÓVIL registrados con identidades independientes en Firestore');
+
+  const bindCore = await bindCommercialAccountToDevice(`commercial-token-${subUid}`, {
+    storage: coreStorage,
+    getFreshToken: async () => `valid-token-${coreUid}`,
+    fetchFn: fetchAdapter
+  });
+  const bindMov = await bindCommercialAccountToDevice(`commercial-token-${subUid}`, {
+    storage: movStorage,
+    getFreshToken: async () => `valid-token-${movUid}`,
+    fetchFn: fetchAdapter
+  });
+  assert(bindCore.success && bindMov.success, 'CORE y MÓVIL vinculados a la misma suscripción activa antes de emparejar');
 
   const coreLocal = (await coreStorage.getIdentity())!;
   const movLocal = (await movStorage.getIdentity())!;

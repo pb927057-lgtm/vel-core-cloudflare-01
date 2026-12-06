@@ -1466,7 +1466,7 @@ async function runTests() {
     );
 
     assert(
-      bloggerHtml.includes('https://proyecto-vel.pages.dev/') &&
+      bloggerHtml.includes('https://vel-core-cloudflare-01.pb927057.workers.dev/') &&
         bloggerHtml.includes('ACEPTO Y CONTINUAR') &&
         bloggerHtml.includes("var CONTRACT_VERSION = '1.2'") &&
         !bloggerHtml.toLowerCase().includes('netlify') &&
@@ -1476,7 +1476,7 @@ async function runTests() {
         bloggerHtml.includes('getIdToken(true)') &&
         bloggerHtml.includes("'Authorization': 'Bearer ' + idToken") &&
         bloggerHtml.includes('if (!isSubmitting)'),
-      '18b. Bloque Blogger prioriza sesión existente, inicializa proyecto-vel si falta, llama getIdToken(true), exige contrato v1.2, apunta a proyecto-vel.pages.dev y no expone secretos'
+      '18b. Bloque Blogger prioriza sesión existente, inicializa proyecto-vel si falta, llama getIdToken(true), exige contrato v1.2, apunta a vel-core-cloudflare-01.pb927057.workers.dev y no expone secretos'
     );
   }
 

@@ -21,6 +21,7 @@ import {
   STORE_ITEMS,
   STORE_LINKS,
   STORE_RECORDS,
+  STORE_SHARED_INBOX,
   STORE_VAULT_CHUNKS,
   STORE_VAULT_FILES,
   VEL_DB_VERSION,
@@ -377,7 +378,7 @@ async function runTests() {
     'SHA-256 incremental y directo coinciden bit a bit con WebCrypto'
   );
 
-  console.log('\n--- 2. Migración IndexedDB v2 -> v4 conservando identidad previa ---');
+  console.log('\n--- 2. Migración IndexedDB v2 -> v4 -> v5 conservando identidad, datos y vel_shared_inbox ---');
   const harness = createPersistentIndexedDbHarness();
   const restoreGlobals = harness.installGlobals();
 
@@ -439,9 +440,16 @@ async function runTests() {
     await dbV2.saveLink(linkRec);
     await dbV2.close();
 
-    const dbV4 = new VelDatabase('VelLocalDB_Stage1', VEL_DB_VERSION);
-    const openedV4 = await dbV4.open();
-    assert(VEL_DB_VERSION === 4 && openedV4.version === 4, 'VelDatabase abre y migra a versión 4');
+    // Paso intermedio v4 para comprobar específicamente la migración v4 -> v5
+    const dbV4 = new VelDatabase('VelLocalDB_Stage1', 4);
+    await dbV4.open();
+    const storeV4 = new VelLocalStore(dbV4);
+    const legacyV4Note = await storeV4.saveNote('CORE', 'Nota previa v4', 'Persistida antes de migrar a v5');
+    await dbV4.close();
+
+    const dbV5 = new VelDatabase('VelLocalDB_Stage1', VEL_DB_VERSION);
+    const openedV5 = await dbV5.open();
+    assert(VEL_DB_VERSION === 5 && openedV5.version === 5, 'VelDatabase abre y migra a versión 5');
 
     const expectedStores = [
       STORE_RECORDS,
@@ -452,24 +460,46 @@ async function runTests() {
       STORE_VAULT_FILES,
       STORE_VAULT_CHUNKS,
       STORE_ITEMS,
-      STORE_INCOMING_CHUNKS
+      STORE_INCOMING_CHUNKS,
+      STORE_SHARED_INBOX
     ];
     assert(
-      expectedStores.every((s) => openedV4.objectStoreNames.contains(s)),
-      'Todos los ObjectStores de v1..v4 existen tras la migración'
+      expectedStores.every((s) => openedV5.objectStoreNames.contains(s)),
+      'Todos los ObjectStores de v1..v5 (incluido vel_shared_inbox) existen tras la migración'
     );
 
-    const restoredIdentity = await dbV4.getIdentity();
+    const restoredIdentity = await dbV5.getIdentity();
+    const restoredLegacyV4Note = await dbV5.getItem(legacyV4Note.id);
     assert(
       restoredIdentity?.deviceId === savedIdentity.deviceId &&
         restoredIdentity.role === 'CORE' &&
         isPrivateKeyProtected(restoredIdentity.privateEcdhKey) &&
-        (await dbV4.getConfig<{ theme: string }>('legacy_pref'))?.theme === 'dark',
-      'La migración v2 -> v4 conserva intactos device_identity, CryptoKeys y configuraciones'
+        (await dbV5.getConfig<{ theme: string }>('legacy_pref'))?.theme === 'dark' &&
+        restoredLegacyV4Note?.textContent === 'Persistida antes de migrar a v5',
+      'La migración v2 -> v4 -> v5 conserva intactos device_identity, CryptoKeys, configuraciones y vel_items'
     );
 
+    await dbV5.putSharedInboxEntry({
+      id: 'STAGE1-SHARED-CHECK',
+      status: 'pending_review',
+      receivedAt: Date.now(),
+      title: 'Prueba vel_shared_inbox',
+      text: 'Entrada temporal de verificación',
+      url: '',
+      files: [],
+      totalBytes: 0
+    });
+    const sharedEntry = await dbV5.getSharedInboxEntry('STAGE1-SHARED-CHECK');
+    await dbV5.deleteSharedInboxEntry('STAGE1-SHARED-CHECK');
+    assert(
+      sharedEntry?.id === 'STAGE1-SHARED-CHECK' &&
+        (await dbV5.getSharedInboxEntry('STAGE1-SHARED-CHECK')) === null,
+      'El almacén vel_shared_inbox permite insertar, consultar y eliminar entradas temporales'
+    );
+    await dbV5.deleteItem(legacyV4Note.id);
+
     console.log('\n--- 3. VelLocalStore: Notas, fotos, archivos y validación de límites ---');
-    const localStore = new VelLocalStore(dbV4);
+    const localStore = new VelLocalStore(dbV5);
 
     await assertRejects(
       () => localStore.saveNote('TERMINAL', 'Vacía', '   '),
@@ -538,7 +568,7 @@ async function runTests() {
       'Archivo multi-fragmento reensamblado bit a bit en vel_items'
     );
     assert(
-      (await dbV4.getIncomingChunksByItemId(incomingId)).length === 0,
+      (await dbV5.getIncomingChunksByItemId(incomingId)).length === 0,
       'Los fragmentos temporales se limpian tras finalizar el archivo'
     );
 
@@ -564,13 +594,13 @@ async function runTests() {
     await localStore.deleteItem(savedPhoto.id);
     assert((await localStore.getItem(savedPhoto.id)) === null, 'deleteItem() elimina el elemento indicado');
 
-    await dbV4.close();
+    await dbV5.close();
   } finally {
     restoreGlobals();
   }
 
   console.log('\n==================================================================');
-  console.log(`RESUMEN STAGE 1 (VEL LOCAL STORE v4): ${passed} PASS / ${failed} FAIL`);
+  console.log(`RESUMEN STAGE 1 (VEL LOCAL STORE v5): ${passed} PASS / ${failed} FAIL`);
   console.log('==================================================================');
   if (failed > 0) process.exit(1);
 }

@@ -4,7 +4,7 @@
   1. El usuario inicia sesión en Blogger con la MISMA identidad de Firebase Authentication usada por VEL PWA (sin cuentas duplicadas).
   2. El portal sincroniza el alta en Cloudflare (/api/account), consulta la tarifa vigente (/api/get-pricing) y lista sus dispositivos técnicos vinculados.
   3. Lee los Términos y Condiciones / Contrato de Uso publicados en Blogger (/p/contrato-de-uso.html), marca la casilla de aceptación expresa y pulsa "ACEPTO Y CONTINUAR".
-  4. El servidor de Cloudflare (/api/account, action: accept_contract) registra la aceptación persistente en Firebase Firestore (suscriptores/{uid}/historial_contratos/1.0-draft) con fecha y hora del servidor. Si falla el registro, NO se redirige a Mercado Pago.
+  4. El servidor de Cloudflare (/api/account, action: accept_contract) registra la aceptación persistente en Firebase Firestore (suscriptores/{uid}/historial_contratos/1.2) con fecha y hora del servidor. Si falla el registro, NO se redirige a Mercado Pago.
   5. Solo tras confirmar el registro en servidor, solicita /api/create-preference en Cloudflare Workers (que vuelve a comprobar la aceptación en servidor) y redirige a Mercado Pago Checkout Pro.
   6. Este portal consulta /api/download-package?format=json y habilita el botón "Entrar a VEL" (PWA en Cloudflare Workers).
   7. Permite solicitar la baja de la cuenta (DELETE /api/account) propagando cancelación comercial y revocación de dispositivos, sin borrar copias locales en VEL CORE.
@@ -227,7 +227,7 @@
 
 <script>
 (function () {
-  var CONTRACT_VERSION = '1.0-draft';
+  var CONTRACT_VERSION = '1.2';
   var CONTRACT_URL = 'https://proyecto-vel.blogspot.com/p/contrato-de-uso.html';
   var DEFAULT_VEL_BASE = 'https://vel-core-cloudflare-01.pb927057.workers.dev';
   var PENDING_EMAIL_KEY = 'vel_blogger_pending_email';

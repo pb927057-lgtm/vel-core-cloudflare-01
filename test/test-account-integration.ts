@@ -27,6 +27,7 @@ import { handleRegisterDevice } from '../functions/api/register-device';
 import { handleDeviceSession } from '../functions/api/device-session';
 import { handleCreatePreference } from '../functions/api/create-preference';
 import {
+  ConsumedSubscriptionPassRecord,
   DeviceTransactionContext,
   DeviceTransactionStore
 } from '../cloudflare/shared/deviceAuthService';
@@ -140,6 +141,7 @@ function createUnifiedMemoryDb() {
   const links = new Map<string, DeviceLinkRecord>();
   const authorizations = new Map<string, AuthorizationRecord>();
   const subscribers = new Map<string, SuscriptorAdminRecord>();
+  const consumedPasses = new Map<string, ConsumedSubscriptionPassRecord>();
   const acceptedContracts = new Set<string>();
 
   const store: DeviceTransactionStore = {
@@ -177,6 +179,13 @@ function createUnifiedMemoryDb() {
         updateAuthorization(id, patch) {
           const cur = authorizations.get(id);
           if (cur) authorizations.set(id, { ...cur, ...patch });
+        },
+        async getConsumedSubscriptionPass(passId) {
+          const p = consumedPasses.get(passId);
+          return p ? { ...p } : null;
+        },
+        createConsumedSubscriptionPass(rec) {
+          consumedPasses.set(rec.passId, { ...rec });
         },
         async getSubscriberInTx(uid) {
           const s = subscribers.get(uid);
@@ -393,10 +402,19 @@ async function main() {
     assert.equal(bindCore.identity?.subscriptionUid, 'USR_UNICO_A');
     assert.equal(bindCore.subscriptionStatus?.active, true);
 
+    const bindMov = await bindCommercialAccountToDevice('commercial-user-1', {
+      storage: movStorage,
+      getFreshToken: async () => 'device-anon_mov_acc',
+      fetchFn: fetchAdapter
+    });
+    assert.equal(bindMov.success, true);
+    assert.equal(bindMov.identity?.subscriptionUid, 'USR_UNICO_A');
+    assert.equal(bindMov.subscriptionStatus?.active, true);
+
     const status = await fetchCommercialAccountStatus('commercial-user-1', { fetchFn: fetchAdapter });
     assert.equal(status.success, true);
     assert.equal(status.account?.contratoV12Aceptado, true);
-    assert.equal(status.devices?.length, 1);
+    assert.equal(status.devices?.length, 2);
   });
 
   const testStorageDir = path.join(process.cwd(), 'server-vel', 'test-data-account');

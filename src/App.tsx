@@ -12,9 +12,11 @@ import {
   Image as ImageIcon,
   Link2,
   Loader2,
+  Phone,
   Plus,
   RefreshCw,
   Settings,
+  Share2,
   Shield,
   Smartphone,
   Trash2,
@@ -62,6 +64,16 @@ import {
 import { OFFICIAL_CONTRACT_URL } from './services/firestore';
 import { getVelConnectionDisplayStatus, RelayClientSnapshot, VelRelayClient } from './services/relayClient';
 import { TransferManagerSnapshot, VelTransferManager } from './services/transferManager';
+import { CapturedVelFile } from './services/cameraCapture';
+import {
+  commitSharedInboxBatch,
+  describeShareErrorCode,
+  discardSharedInboxBatch,
+  inspectPendingSharedInbox,
+  PreparedSharedBatch
+} from './services/shareTargetBridge';
+import { CallRecordModal, CallRecordSavePayload } from './components/CallRecordModal';
+import { CameraCaptureModal, CameraConfirmSaveResult } from './components/CameraCaptureModal';
 import { ItemPreviewModal } from './components/ItemPreviewModal';
 import { OfflineIndicator, PWAInstallButton, SWUpdateBanner } from './components/PWAInstallBanner';
 import { SettingsModal } from './components/SettingsModal';
@@ -150,6 +162,10 @@ export function App() {
   const [filterTab, setFilterTab] = useState<'all' | 'media' | 'file' | 'note' | 'pending' | 'synced'>('all');
   const [previewItem, setPreviewItem] = useState<VelVaultItemRecord | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showCameraModal, setShowCameraModal] = useState(false);
+  const [showCallModal, setShowCallModal] = useState(false);
+  const [pendingSharedBatch, setPendingSharedBatch] = useState<PreparedSharedBatch | null>(null);
+  const [isProcessingSharedBatch, setIsProcessingSharedBatch] = useState(false);
   const [showNoteComposer, setShowNoteComposer] = useState(false);
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
@@ -229,21 +245,53 @@ export function App() {
     });
 
     void loadRelayConfiguration();
-    const rawVelPass =
-      typeof window !== 'undefined'
-        ? new URLSearchParams(window.location.search).get('vel_pass')
-        : null;
+    const currentParams =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const rawVelPass = currentParams ? currentParams.get('vel_pass') : null;
+    const rawShareError = currentParams ? currentParams.get('vel_share_error') : null;
 
     if (
       typeof window !== 'undefined' &&
-      (window.location.search.includes('pago_retorno=') || window.location.search.includes('vel_pass='))
+      (window.location.search.includes('pago_retorno=') ||
+        window.location.search.includes('vel_pass=') ||
+        window.location.search.includes('vel_shared=') ||
+        window.location.search.includes('vel_share_error='))
     ) {
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete('pago_retorno');
         url.searchParams.delete('vel_pass');
+        url.searchParams.delete('vel_shared');
+        url.searchParams.delete('vel_share_error');
         window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       } catch {}
+    }
+
+    if (rawShareError) {
+      const shareErrorText = describeShareErrorCode(rawShareError);
+      if (shareErrorText) {
+        setActionNotice(shareErrorText);
+      }
+    }
+
+    const checkPendingShareInbox = () => {
+      void inspectPendingSharedInbox()
+        .then((batch) => {
+          if (active && batch) {
+            setPendingSharedBatch(batch);
+          }
+        })
+        .catch(() => {});
+    };
+    checkPendingShareInbox();
+
+    const handleVisibilityCheckShare = () => {
+      if (document.visibilityState === 'visible') {
+        checkPendingShareInbox();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityCheckShare);
     }
 
     const resolvePaymentVerification = (sub: SubscriptionRuntimeStatus | null | undefined) => {
@@ -435,6 +483,9 @@ export function App() {
 
     return () => {
       active = false;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityCheckShare);
+      }
       unsubCommercialAuth();
       unsubTransfer();
       manager.dispose();
@@ -821,6 +872,43 @@ export function App() {
     }
   };
 
+  const handleCameraCaptured = async (
+    captured: CapturedVelFile
+  ): Promise<CameraConfirmSaveResult> => {
+    if (!transferManagerRef.current) {
+      const msg = 'El almacenamiento interno de VEL todavía no está listo. Intentá nuevamente.';
+      setActionNotice(msg);
+      setTimeout(() => setActionNotice(null), 4500);
+      return { saved: false, error: msg };
+    }
+    try {
+      const res = await transferManagerRef.current.addFiles([
+        {
+          name: captured.name,
+          type: captured.type,
+          size: captured.size,
+          blob: captured.blob
+        }
+      ]);
+      if (res.errors.length > 0 || res.saved < 1) {
+        const msg =
+          res.errors[0] ||
+          'No se pudo guardar la captura en el almacenamiento interno de VEL.';
+        setActionNotice(msg);
+        setTimeout(() => setActionNotice(null), 4500);
+        return { saved: false, error: msg };
+      }
+      return { saved: true };
+    } catch (err: any) {
+      const msg =
+        err?.message ||
+        'Ocurrió un error al guardar la captura en el almacenamiento interno de VEL.';
+      setActionNotice(msg);
+      setTimeout(() => setActionNotice(null), 4500);
+      return { saved: false, error: msg };
+    }
+  };
+
   const handleSaveNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!transferManagerRef.current) return;
@@ -835,6 +923,73 @@ export function App() {
       setNoteError(err?.message || 'Escribe algún texto para guardar la nota.');
     } finally {
       setIsSavingNote(false);
+    }
+  };
+
+  const handleConfirmSharedBatch = async () => {
+    if (!pendingSharedBatch || !transferManagerRef.current) return;
+    setIsProcessingSharedBatch(true);
+    try {
+      const result = await commitSharedInboxBatch(pendingSharedBatch, transferManagerRef.current);
+      setPendingSharedBatch(null);
+      if (result.errors.length > 0) {
+        setActionNotice(result.errors[0]);
+        setTimeout(() => setActionNotice(null), 5500);
+      } else {
+        const totalItems = result.notesSaved + result.filesSaved;
+        setActionNotice(
+          totalItems > 0
+            ? `Se guardaron ${totalItems} elemento(s) compartido(s) en VEL.`
+            : 'Contenido compartido procesado.'
+        );
+        setTimeout(() => setActionNotice(null), 4000);
+      }
+    } catch (err: any) {
+      setActionNotice(err?.message || 'No se pudo procesar el contenido compartido.');
+      setTimeout(() => setActionNotice(null), 5000);
+    } finally {
+      setIsProcessingSharedBatch(false);
+    }
+  };
+
+  const handleDiscardSharedBatch = async () => {
+    if (!pendingSharedBatch) return;
+    setIsProcessingSharedBatch(true);
+    try {
+      await discardSharedInboxBatch(pendingSharedBatch);
+      setPendingSharedBatch(null);
+    } finally {
+      setIsProcessingSharedBatch(false);
+    }
+  };
+
+  const handleSaveCallRecord = async (
+    payload: CallRecordSavePayload
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!transferManagerRef.current) {
+      return {
+        ok: false,
+        error: 'El almacenamiento interno de VEL todavía no está listo.'
+      };
+    }
+    try {
+      await transferManagerRef.current.addNote(payload.title, payload.textContent);
+      if (payload.attachments.length > 0) {
+        const fileRes = await transferManagerRef.current.addFiles(payload.attachments);
+        if (fileRes.errors.length > 0) {
+          setActionNotice(`Registro guardado, pero un adjunto falló: ${fileRes.errors[0]}`);
+          setTimeout(() => setActionNotice(null), 5500);
+          return { ok: true };
+        }
+      }
+      setActionNotice('Registro de llamada guardado en VEL y listo para transferir al CORE.');
+      setTimeout(() => setActionNotice(null), 4000);
+      return { ok: true };
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: err?.message || 'No se pudo guardar el registro de llamada.'
+      };
     }
   };
 
@@ -1662,30 +1817,52 @@ export function App() {
             />
 
             {isMovil ? (
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowCameraModal(true)}
+                    className="min-h-[68px] p-3 rounded-2xl bg-[#00CFE8] hover:bg-[#00b8ce] flex flex-col items-center justify-center gap-1.5 text-xs font-extrabold text-[#0B1220] cursor-pointer active:scale-[0.98]"
+                  >
+                    <Camera className="w-5 h-5" />
+                    <span>Cámara VEL</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => mediaInputRef.current?.click()}
+                    className="min-h-[68px] p-3 rounded-2xl bg-[#111C2E] hover:bg-[#18263E] border border-[#00CFE8]/35 flex flex-col items-center justify-center gap-1.5 text-xs font-bold text-white cursor-pointer active:scale-[0.98]"
+                  >
+                    <ImageIcon className="w-5 h-5 text-[#00CFE8]" />
+                    <span>Galería</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="min-h-[68px] p-3 rounded-2xl bg-[#111C2E] hover:bg-[#18263E] border border-[#22324C] flex flex-col items-center justify-center gap-1.5 text-xs font-bold text-white cursor-pointer active:scale-[0.98]"
+                  >
+                    <Upload className="w-5 h-5 text-[#F59E0B]" />
+                    <span>Archivo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowNoteComposer(true)}
+                    className="min-h-[68px] p-3 rounded-2xl bg-[#10B981] hover:bg-[#059669] flex flex-col items-center justify-center gap-1.5 text-xs font-extrabold text-[#0B1220] cursor-pointer active:scale-[0.98]"
+                  >
+                    <Plus className="w-5 h-5" />
+                    <span>Nueva nota</span>
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => mediaInputRef.current?.click()}
-                  className="min-h-[68px] p-3 rounded-2xl bg-[#111C2E] hover:bg-[#18263E] border border-[#00CFE8]/35 flex flex-col items-center justify-center gap-1.5 text-xs font-bold text-white cursor-pointer active:scale-[0.98]"
+                  onClick={() => setShowCallModal(true)}
+                  className="w-full min-h-[46px] px-4 rounded-2xl bg-[#111C2E] hover:bg-[#18263E] border border-[#22324C] flex items-center justify-between gap-3 text-xs font-bold text-white cursor-pointer active:scale-[0.99]"
                 >
-                  <Camera className="w-5 h-5 text-[#00CFE8]" />
-                  <span>Foto / Vídeo</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[68px] p-3 rounded-2xl bg-[#111C2E] hover:bg-[#18263E] border border-[#22324C] flex flex-col items-center justify-center gap-1.5 text-xs font-bold text-white cursor-pointer active:scale-[0.98]"
-                >
-                  <Upload className="w-5 h-5 text-[#F59E0B]" />
-                  <span>Archivo</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowNoteComposer(true)}
-                  className="min-h-[68px] p-3 rounded-2xl bg-[#10B981] hover:bg-[#059669] flex flex-col items-center justify-center gap-1.5 text-xs font-extrabold text-[#0B1220] cursor-pointer active:scale-[0.98]"
-                >
-                  <Plus className="w-5 h-5" />
-                  <span>Nueva nota</span>
+                  <span className="flex items-center gap-2">
+                    <Phone className="w-4 h-4 text-[#00CFE8]" />
+                    <span>Telefonía, contactos y registro de llamadas</span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#94A3B8]">tel / WhatsApp / CORE</span>
                 </button>
               </div>
             ) : (
@@ -1957,8 +2134,126 @@ export function App() {
         </div>
       )}
 
+      {/* Confirmación previa de contenido recibido mediante Web Share Target */}
+      {pendingSharedBatch && (
+        <div className="fixed inset-0 z-[95] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+          <div className="w-full sm:max-w-lg bg-[#111C2E] border-t sm:border border-[#22324C] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 max-h-[90dvh] flex flex-col shadow-2xl">
+            <div className="w-10 h-1.5 bg-[#22324C] rounded-full mx-auto sm:hidden" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-[#00CFE8]/15 border border-[#00CFE8]/35 flex items-center justify-center text-[#00CFE8] shrink-0">
+                  <Share2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-white">
+                    Contenido recibido en VEL
+                  </h3>
+                  <p className="text-xs text-[#94A3B8]">
+                    Guardado temporalmente solo en este teléfono. Confirma antes de transferirlo.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+              {pendingSharedBatch.warnings.length > 0 && (
+                <div className="p-3 rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 text-xs text-[#FDE68A] space-y-1">
+                  {pendingSharedBatch.warnings.map((warn, idx) => (
+                    <p key={idx}>{warn}</p>
+                  ))}
+                </div>
+              )}
+
+              {pendingSharedBatch.notes.map((note, idx) => (
+                <div
+                  key={`note-${idx}`}
+                  className="p-3.5 rounded-2xl bg-[#0B1220] border border-[#22324C] space-y-1"
+                >
+                  <p className="text-xs font-bold text-[#10B981]">{note.title}</p>
+                  <p className="text-xs text-[#E2E8F0] whitespace-pre-wrap break-words max-h-28 overflow-y-auto">
+                    {note.textContent}
+                  </p>
+                </div>
+              ))}
+
+              {pendingSharedBatch.files.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold text-[#94A3B8]">
+                    Archivos recibidos ({pendingSharedBatch.files.length} ·{' '}
+                    {formatBytesHuman(pendingSharedBatch.totalBytes)})
+                  </p>
+                  {pendingSharedBatch.files.map((file, idx) => (
+                    <div
+                      key={`${file.name}-${idx}`}
+                      className="px-3 py-2.5 rounded-xl bg-[#0B1220] border border-[#22324C] flex items-center justify-between gap-2"
+                    >
+                      <span className="text-xs font-semibold text-white truncate">
+                        {file.name}
+                      </span>
+                      <span className="text-[11px] text-[#94A3B8] shrink-0">
+                        {formatBytesHuman(file.size)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {pendingSharedBatch.notes.length === 0 && pendingSharedBatch.files.length === 0 && (
+                <p className="text-xs text-[#FCA5A5]">
+                  No quedaron elementos válidos para guardar tras revisar los límites de tamaño.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+              {(pendingSharedBatch.notes.length > 0 || pendingSharedBatch.files.length > 0) && (
+                <button
+                  type="button"
+                  disabled={isProcessingSharedBatch}
+                  onClick={() => void handleConfirmSharedBatch()}
+                  className="flex-1 min-h-[48px] rounded-2xl bg-[#10B981] hover:bg-[#059669] text-[#0B1220] font-extrabold text-sm cursor-pointer disabled:opacity-60"
+                >
+                  {isProcessingSharedBatch
+                    ? 'Procesando...'
+                    : isMovil
+                    ? 'Confirmar y enviar al CORE'
+                    : 'Confirmar y guardar localmente'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isProcessingSharedBatch}
+                onClick={() => void handleDiscardSharedBatch()}
+                className="min-h-[48px] px-4 rounded-2xl bg-[#0B1220] border border-[#22324C] text-xs font-bold text-[#94A3B8] hover:text-white cursor-pointer disabled:opacity-60"
+              >
+                Descartar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Visor de elemento */}
       <ItemPreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />
+
+      {/* Cámara propia de VEL MÓVIL */}
+      {isMovil && (
+        <CameraCaptureModal
+          open={showCameraModal}
+          onClose={() => setShowCameraModal(false)}
+          onConfirmCapture={handleCameraCaptured}
+        />
+      )}
+
+      {/* Telefonía voluntaria y registro de llamadas en VEL MÓVIL */}
+      {isMovil && (
+        <CallRecordModal
+          open={showCallModal}
+          onClose={() => setShowCallModal(false)}
+          onSaveCallRecord={handleSaveCallRecord}
+        />
+      )}
 
       {/* Modal de opciones */}
       {identity && (

@@ -12,16 +12,18 @@ import {
 import { hashBlobIncremental, toExactArrayBuffer } from '../src/crypto/fileHash';
 import { VelUnifiedStorageAdapter } from '../src/db/db';
 import { VEL_CHUNK_SIZE_BYTES, VelLocalStore } from '../src/db/velLocalStore';
-import { setupNewDeviceIdentity } from '../src/services/deviceIdentityService';
+import { bindCommercialAccountToDevice, setupNewDeviceIdentity } from '../src/services/deviceIdentityService';
 import { VelRelayClient } from '../src/services/relayClient';
 import { VelTransferManager } from '../src/services/transferManager';
 import { VelRelayServer } from '../server-vel/relay-server';
-import { registerDeviceHandler } from '../netlify/functions/register-device';
-import { deviceSessionHandler } from '../netlify/functions/device-session';
+import { handleRegisterDevice } from '../functions/api/register-device';
+import { handleDeviceSession } from '../functions/api/device-session';
 import {
+  ConsumedSubscriptionPassRecord,
   DeviceTransactionContext,
   DeviceTransactionStore
-} from '../netlify/functions/shared/deviceAuthService';
+} from '../cloudflare/shared/deviceAuthService';
+import type { CloudflareEnv, SuscriptorAdminRecord } from '../cloudflare/shared/types';
 
 let passed = 0;
 let failed = 0;
@@ -168,6 +170,8 @@ function createInMemoryFirestoreDeviceStore() {
   const devices = new Map<string, DeviceRecord>();
   const links = new Map<string, DeviceLinkRecord>();
   const authorizations = new Map<string, AuthorizationRecord>();
+  const subscribers = new Map<string, SuscriptorAdminRecord>();
+  const consumedPasses = new Map<string, ConsumedSubscriptionPassRecord>();
 
   const store: DeviceTransactionStore = {
     async runTransaction<T>(fn: (ctx: DeviceTransactionContext) => Promise<T>): Promise<T> {
@@ -207,51 +211,89 @@ function createInMemoryFirestoreDeviceStore() {
           const current = authorizations.get(authorizationId);
           if (!current) throw new Error(`Missing auth ${authorizationId}`);
           authorizations.set(authorizationId, { ...current, ...patch });
+        },
+        async getConsumedSubscriptionPass(passId) {
+          const found = consumedPasses.get(passId);
+          return found ? { ...found } : null;
+        },
+        createConsumedSubscriptionPass(record) {
+          consumedPasses.set(record.passId, { ...record });
+        },
+        async getSubscriberInTx(uid) {
+          const found = subscribers.get(uid);
+          return found ? { ...found } : null;
         }
       };
       return fn(ctx);
+    },
+    async getSubscriber(uid) {
+      const found = subscribers.get(uid);
+      return found ? { ...found } : null;
+    },
+    async updateSubscriberStatus(uid, patch) {
+      const found = subscribers.get(uid);
+      if (found) subscribers.set(uid, { ...found, ...patch });
     }
   };
 
-  return { store, devices, links, authorizations };
+  return { store, devices, links, authorizations, subscribers, consumedPasses };
 }
 
 function makeVerifyTokenFn() {
   return async (authHeader?: string) => {
-    if (!authHeader || !authHeader.startsWith('Bearer valid-token-')) {
+    const raw = String(authHeader || '').replace(/^Bearer\s+/i, '').trim();
+    if (raw.startsWith('commercial-token-')) {
+      const uid = raw.replace('commercial-token-', '').trim();
+      return {
+        authenticated: true as const,
+        uid,
+        email: `${uid}@vel.test`,
+        claims: { firebase: { sign_in_provider: 'emailLink' } }
+      };
+    }
+    if (!raw.startsWith('valid-token-')) {
       return { authenticated: false as const, reason: 'invalid_token' as const, message: 'Token inválido.' };
     }
-    return { authenticated: true as const, uid: authHeader.replace('Bearer valid-token-', '').trim(), email: '' };
+    return {
+      authenticated: true as const,
+      uid: raw.replace('valid-token-', '').trim(),
+      email: '',
+      claims: { firebase: { sign_in_provider: 'anonymous' } }
+    };
   };
 }
 
 function makeFetchAdapter(dbMemory: ReturnType<typeof createInMemoryFirestoreDeviceStore>) {
   const verifyToken = makeVerifyTokenFn();
+  const env: CloudflareEnv = { VEL_ACTIVATION_SECRET: 'vel_sha256_test_secret_01' };
   return (async (url: RequestInfo | URL, init?: RequestInit) => {
     const target = String(url);
     const method = (init?.method || 'GET').toUpperCase();
     const headers = (init?.headers || {}) as Record<string, string>;
     const body = typeof init?.body === 'string' ? init.body : undefined;
+    const request = new Request(`https://proyecto-vel.pages.dev${target}`, { method, headers, body });
 
     if (target.startsWith('/api/register-device')) {
-      const res = await registerDeviceHandler(
-        { httpMethod: method, headers, body },
-        { verifyToken, hasDbCredentials: () => true, getDeviceStore: () => dbMemory.store }
+      return handleRegisterDevice(
+        { request, env },
+        {
+          verifyToken,
+          verifyCommercialToken: verifyToken,
+          hasDbCredentials: () => true,
+          getDeviceStore: () => dbMemory.store
+        }
       );
-      return new Response(res.body, { status: res.statusCode, headers: { 'Content-Type': 'application/json' } });
     }
     if (target.startsWith('/api/device-session')) {
-      const parsedUrl = new URL(target, 'https://proyecto-vel.pages.dev');
-      const res = await deviceSessionHandler(
+      return handleDeviceSession(
+        { request, env },
         {
-          httpMethod: method,
-          headers,
-          queryStringParameters: Object.fromEntries(parsedUrl.searchParams.entries()),
-          body
-        },
-        { verifyToken, hasDbCredentials: () => true, getDeviceStore: () => dbMemory.store }
+          verifyToken,
+          verifyCommercialToken: verifyToken,
+          hasDbCredentials: () => true,
+          getDeviceStore: () => dbMemory.store
+        }
       );
-      return new Response(res.body, { status: res.statusCode, headers: { 'Content-Type': 'application/json' } });
     }
     throw new Error(`Endpoint inesperado: ${target}`);
   }) as typeof fetch;
@@ -372,6 +414,16 @@ async function runTests() {
 
   const coreUid = 'uid-sha256-core';
   const movUid = 'uid-sha256-mov';
+  const subUid = 'sub-sha256-1';
+  dbMemory.subscribers.set(subUid, {
+    uid: subUid,
+    email: `${subUid}@vel.test`,
+    estado: 'activo',
+    plan: 'Suscripción mensual VEL',
+    modalidadComercial: 'manual_30d',
+    fechaAlta: new Date(Date.now() - 5 * 86_400_000).toISOString(),
+    venceEl: new Date(Date.now() + 25 * 86_400_000).toISOString()
+  });
 
   await setupNewDeviceIdentity('CORE', undefined, {
     storage: coreStorage,
@@ -381,6 +433,16 @@ async function runTests() {
   await setupNewDeviceIdentity('TERMINAL', undefined, {
     storage: movStorage,
     ensureAnonymousAuth: async () => ({ success: true, uid: movUid, idToken: `valid-token-${movUid}` }),
+    fetchFn: fetchAdapter
+  });
+  await bindCommercialAccountToDevice(`commercial-token-${subUid}`, {
+    storage: coreStorage,
+    getFreshToken: async () => `valid-token-${coreUid}`,
+    fetchFn: fetchAdapter
+  });
+  await bindCommercialAccountToDevice(`commercial-token-${subUid}`, {
+    storage: movStorage,
+    getFreshToken: async () => `valid-token-${movUid}`,
     fetchFn: fetchAdapter
   });
 
@@ -423,6 +485,7 @@ async function runTests() {
     );
 
     const session = coreClient.startCorePairingOffer();
+    await waitFor(() => Boolean(coreClient.getSnapshot().pairingSession?.linkId), 3000, 'Oferta registrada en Relay');
     movClient.claimPairingCode(session!.code);
     await waitFor(
       () =>
@@ -536,7 +599,14 @@ async function runTests() {
       corruptTargetItemId = savedBad.id;
     }
     await movManager.refresh();
-    void movManager.flushPendingQueue();
+    await new Promise((r) => setTimeout(r, 150));
+    const badBeforeRetry = movManager.getSnapshot().items.find((i) => i.id === savedBad.id);
+    assert(
+      Boolean(badBeforeRetry && badBeforeRetry.syncStatus === 'pending') &&
+        (await coreLocalStore.getItem(savedBad.id)) === null,
+      'Sin cola persistente ni envío automático: refresh() mantiene el archivo pendiente hasta retryItem()'
+    );
+    await movManager.retryItem(savedBad.id);
 
     await waitFor(
       () => {

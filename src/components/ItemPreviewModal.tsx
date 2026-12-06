@@ -1,7 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileText, Film, Image as ImageIcon, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Download,
+  FileText,
+  Film,
+  Image as ImageIcon,
+  Share2,
+  X
+} from 'lucide-react';
 import { VelVaultItemRecord } from '../contracts/velContracts';
 import { formatBytesHuman } from '../db/velLocalStore';
+import {
+  canBrowserShareVaultItem,
+  OUTBOUND_SHARE_WARNING_TEXT,
+  shareVaultItemOutbound
+} from '../services/outboundShare';
 
 interface ItemPreviewModalProps {
   item: VelVaultItemRecord | null;
@@ -10,8 +23,18 @@ interface ItemPreviewModalProps {
 
 export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({ item, onClose }) => {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [showShareConfirm, setShowShareConfirm] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<{
+    type: 'info' | 'error';
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
+    setShowShareConfirm(false);
+    setShareFeedback(null);
+    setIsSharing(false);
+
     if (!item?.blob) {
       setObjectUrl(null);
       return;
@@ -27,6 +50,10 @@ export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({ item, onClos
 
   const isPdf =
     item.mimeType === 'application/pdf' || item.title.toLowerCase().endsWith('.pdf');
+  const isAudio =
+    item.mimeType.startsWith('audio/') ||
+    /\.(opus|ogg|m4a|mp3|wav|amr)$/i.test(item.title || '');
+  const shareCapability = canBrowserShareVaultItem(item);
 
   const handleDownload = () => {
     if (item.kind === 'note') {
@@ -50,6 +77,50 @@ export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({ item, onClos
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+  };
+
+  const handleClickShare = () => {
+    setShareFeedback(null);
+    if (!shareCapability.supported) {
+      setShareFeedback({
+        type: 'info',
+        message:
+          shareCapability.reason ||
+          'Este navegador no admite compartir este archivo directamente. Usa "Descargar en este teléfono" como alternativa.'
+      });
+      return;
+    }
+    setShowShareConfirm(true);
+  };
+
+  const handleConfirmOutboundShare = async () => {
+    setIsSharing(true);
+    setShareFeedback(null);
+    try {
+      const result = await shareVaultItemOutbound(item);
+      if (result.status === 'shared') {
+        setShowShareConfirm(false);
+        setShareFeedback({
+          type: 'info',
+          message: 'Contenido compartido mediante el menú del sistema.'
+        });
+      } else if (result.status === 'cancelled') {
+        setShowShareConfirm(false);
+      } else if (result.status === 'unsupported') {
+        setShowShareConfirm(false);
+        setShareFeedback({
+          type: 'info',
+          message: result.reason
+        });
+      } else {
+        setShareFeedback({
+          type: 'error',
+          message: result.error
+        });
+      }
+    } finally {
+      setIsSharing(false);
+    }
   };
 
   return (
@@ -98,7 +169,7 @@ export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({ item, onClos
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 bg-[#0B1220]">
+        <div className="flex-1 overflow-y-auto p-5 bg-[#0B1220] space-y-4">
           {item.kind === 'note' && (
             <div className="p-4 rounded-2xl bg-[#111C2E] border border-[#22324C] text-sm text-[#E2E8F0] whitespace-pre-wrap leading-relaxed">
               {item.textContent}
@@ -124,6 +195,13 @@ export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({ item, onClos
             />
           )}
 
+          {item.kind === 'file' && isAudio && objectUrl && (
+            <div className="p-5 rounded-2xl bg-[#111C2E] border border-[#22324C] space-y-3">
+              <p className="text-xs font-semibold text-[#94A3B8] truncate">{item.title}</p>
+              <audio src={objectUrl} controls className="w-full" />
+            </div>
+          )}
+
           {item.kind === 'file' && isPdf && objectUrl && (
             <iframe
               src={objectUrl}
@@ -132,18 +210,70 @@ export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({ item, onClos
             />
           )}
 
-          {item.kind === 'file' && !isPdf && (
+          {item.kind === 'file' && !isPdf && !isAudio && (
             <div className="p-6 rounded-2xl bg-[#111C2E] border border-[#22324C] text-center space-y-2">
               <FileText className="w-10 h-10 text-[#00CFE8] mx-auto" />
               <p className="text-sm font-semibold text-white">{item.title}</p>
               <p className="text-xs text-[#94A3B8]">
-                Este tipo de archivo ({formatBytesHuman(item.sizeBytes)}) se abre mejor descargándolo en tu teléfono.
+                Este tipo de archivo ({formatBytesHuman(item.sizeBytes)}) puede compartirse en Android o descargarse en tu teléfono.
               </p>
+            </div>
+          )}
+
+          {showShareConfirm && (
+            <div className="p-4 rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/40 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-[#FBBF24] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-[#FDE68A]">Aviso antes de compartir</p>
+                  <p className="text-xs text-[#F8FAFC] leading-relaxed">
+                    {OUTBOUND_SHARE_WARNING_TEXT}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSharing}
+                  onClick={() => void handleConfirmOutboundShare()}
+                  className="flex-1 min-h-[44px] px-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0B1220] font-extrabold text-xs cursor-pointer disabled:opacity-60"
+                >
+                  {isSharing ? 'Abriendo menú...' : 'Confirmar y elegir aplicación'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSharing}
+                  onClick={() => setShowShareConfirm(false)}
+                  className="min-h-[44px] px-3 rounded-xl bg-[#111C2E] border border-[#22324C] text-xs font-semibold text-[#94A3B8] hover:text-white cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
+
+          {shareFeedback && (
+            <div
+              className={`p-3.5 rounded-2xl border text-xs leading-relaxed ${
+                shareFeedback.type === 'error'
+                  ? 'bg-[#EF4444]/10 border-[#EF4444]/35 text-[#FCA5A5]'
+                  : 'bg-[#00CFE8]/10 border-[#00CFE8]/35 text-[#BAE6FD]'
+              }`}
+            >
+              {shareFeedback.message}
             </div>
           )}
         </div>
 
-        <div className="p-4 border-t border-[#22324C] bg-[#111C2E] flex items-center gap-3">
+        <div className="p-4 border-t border-[#22324C] bg-[#111C2E] flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleClickShare}
+            className="flex-1 min-h-[48px] rounded-2xl bg-[#10B981] hover:bg-[#059669] text-[#0B1220] font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] transition-transform"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>COMPARTIR</span>
+          </button>
           <button
             type="button"
             onClick={handleDownload}
@@ -157,3 +287,4 @@ export const ItemPreviewModal: React.FC<ItemPreviewModalProps> = ({ item, onClos
     </div>
   );
 };
+
