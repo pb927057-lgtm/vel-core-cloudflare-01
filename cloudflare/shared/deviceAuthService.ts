@@ -1,6 +1,6 @@
 import type { SubscriptionRuntimeStatus } from '../../src/contracts/velContracts';
 import type { FirestoreRestClient } from './firebaseRest';
-import { verifyPairSubscriptionAccess } from './subscriptionAccess';
+import { evaluateSubscriberAccess, verifyPairSubscriptionAccess } from './subscriptionAccess';
 import {
   OFFICIAL_CONTRACT_URL,
   OFFICIAL_CONTRACT_VERSION,
@@ -243,7 +243,21 @@ export async function registerDeviceAtomic(
       };
     }
 
-    const cleanSubUid = subscriptionUid ? String(subscriptionUid).trim() || null : null;
+    let cleanSubUid = subscriptionUid ? String(subscriptionUid).trim() || null : null;
+
+    // Un pase puede llegar al volver de Mercado Pago antes de que el webhook
+    // haya acreditado el pago. En ese caso registramos el dispositivo sin
+    // vincular ni consumir el pase; la sincronización podrá reintentarlo luego.
+    if (cleanSubUid && subscriptionPassInfo) {
+      if (!ctx.getSubscriberInTx) {
+        cleanSubUid = null;
+      } else {
+        const subscriber = await ctx.getSubscriberInTx(cleanSubUid);
+        if (!evaluateSubscriberAccess(subscriber, now).active) {
+          cleanSubUid = null;
+        }
+      }
+    }
 
     if (cleanSubUid && subscriptionPassInfo) {
       const passId = String(subscriptionPassInfo.jti || '').trim();
@@ -475,6 +489,26 @@ export async function bindDeviceSubscriptionAtomic(
     }
 
     if (subscriptionPassInfo) {
+      // La firma acredita el origen del pase, no que el pago ya esté aprobado.
+      // La habilitación solo se concede tras verificar la suscripción en Firestore.
+      if (!ctx.getSubscriberInTx) {
+        return {
+          ok: false,
+          statusCode: 503,
+          code: 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE',
+          reason: 'No se pudo verificar la suscripción en el servidor. Reintenta más tarde.'
+        };
+      }
+      const subscriber = await ctx.getSubscriberInTx(cleanSubUid);
+      if (!evaluateSubscriberAccess(subscriber, now).active) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'SUBSCRIPTION_NOT_ACTIVE',
+          reason: 'El pago todavía no figura acreditado. VEL volverá a verificarlo cuando actualices el estado.'
+        };
+      }
+
       const passId = String(subscriptionPassInfo.jti || '').trim();
       if (!passId) {
         return {
