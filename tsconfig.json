@@ -28,8 +28,6 @@
   },
   "exclude": [
     "dist",
-    "test/test-blogger-mercadopago.ts",
-    "test/test-commercial.ts",
-    "test/test-device-identity.ts"
+    "test"
   ]
 }
