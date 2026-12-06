@@ -802,8 +802,8 @@ export class VelTransferManager {
 
     const ack = await ackPromise;
     if (ack.ok) {
-      // El archivo queda bajo custodia de CORE; se elimina su copia temporal en MÓVIL.
-      await this.store.deleteItem(itemId);
+      // El archivo queda bajo custodia de CORE; se elimina su copia temporal en RAM de MÓVIL.
+      await this.deleteTerminalItem(itemId);
       await this.refresh();
     } else {
       await this.discardUnconfirmedTerminalItem(
