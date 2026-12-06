@@ -1134,8 +1134,8 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
                 <p className="text-[11px] text-[#94A3B8] text-center">
                   {mode === 'photo'
-                    ? 'La foto se guarda directo en IndexedDB sin pasar por tu galería.'
-                    : 'Límite seguro de 92 MB por vídeo. Se guarda directo en VEL.'}
+                    ? 'La foto permanece en memoria hasta enviarse a CORE; no se guarda en MÓVIL ni en tu galería.'
+                    : 'Límite seguro de 92 MB por vídeo. El vídeo permanece en memoria hasta enviarse a CORE.'}
                 </p>
               </div>
             </>
