@@ -331,7 +331,7 @@ export class VelTransferManager {
       try {
         await this.sendSingleItemToCore(itemId);
       } catch (err: any) {
-        const record = await this.store.getItem(itemId);
+        const record = this.transientItems.get(itemId) || (await this.store.getItem(itemId));
         if (record) {
           await this.discardUnconfirmedTerminalItem(
             itemId,
@@ -456,7 +456,7 @@ export class VelTransferManager {
 
     const check = this.canSendImmediatelyNow();
     if (!check.ok) {
-      await this.store.deleteItem(itemId);
+      await this.deleteTerminalItem(itemId);
       this.emitTransferError(itemId, check.reason || 'No hay conexión segura con VEL CORE.');
       await this.refresh();
       return;
@@ -601,18 +601,18 @@ export class VelTransferManager {
     }
     return {
       syncStatus: 'pending',
-      message: 'Sin conexión — guardado localmente. Toca Reintentar para enviarlo.'
+      message: 'Sin conexión con VEL CORE. El contenido no se conserva en MÓVIL.'
     };
   }
 
   private async discardUnconfirmedTerminalItem(itemId: string, error: string, title?: string): Promise<void> {
-    await this.store.deleteItem(itemId);
+    await this.deleteTerminalItem(itemId);
     this.emitTransferError(itemId, error, title);
     await this.refresh();
   }
 
   private async sendSingleItemToCore(itemId: string): Promise<void> {
-    const record = await this.store.getItem(itemId);
+    const record = this.transientItems.get(itemId) || (await this.store.getItem(itemId));
     if (!record || record.syncStatus === 'synced') return;
 
     const preCheck = this.canSendImmediatelyNow();
@@ -625,7 +625,7 @@ export class VelTransferManager {
       return;
     }
 
-    await this.store.updateItemStatus(itemId, {
+    await this.updateTerminalItemStatus(itemId, {
       syncStatus: 'sending',
       progressPercent: 5,
       errorMessage: undefined
@@ -660,7 +660,7 @@ export class VelTransferManager {
       const ack = await ackPromise;
       if (ack.ok) {
         // La confirmación de CORE permite eliminar inmediatamente la copia temporal de MÓVIL.
-        await this.store.deleteItem(itemId);
+        await this.deleteTerminalItem(itemId);
         await this.refresh();
       } else {
         await this.discardUnconfirmedTerminalItem(
@@ -692,7 +692,7 @@ export class VelTransferManager {
       return;
     }
 
-    await this.store.updateItemStatus(itemId, { sha256Hex: fileSha256Hex });
+    await this.updateTerminalItemStatus(itemId, { sha256Hex: fileSha256Hex });
 
     const totalChunks = Math.max(1, Math.ceil(blob.size / VEL_CHUNK_SIZE_BYTES));
 
@@ -755,7 +755,7 @@ export class VelTransferManager {
       }
 
       const pct = Math.min(95, Math.round(((i + 1) / totalChunks) * 90) + 5);
-      await this.store.updateItemStatus(itemId, {
+      await this.updateTerminalItemStatus(itemId, {
         syncStatus: 'sending',
         progressPercent: pct
       });
