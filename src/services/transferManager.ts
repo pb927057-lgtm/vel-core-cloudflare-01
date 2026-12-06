@@ -58,6 +58,7 @@ export class VelTransferManager {
   // En MÓVIL el contenido saliente vive solo en RAM durante la transferencia.
   // Nunca se escribe en IndexedDB; CORE sí persiste los elementos al recibirlos.
   private transientItems = new Map<string, VelVaultItemRecord>();
+  private transferFailures = new Map<string, string>();
   private stats: LocalStorageStats = {
     itemCount: 0,
     totalBytes: 0,
@@ -388,6 +389,11 @@ export class VelTransferManager {
       this.transientItems.set(record.id, record);
       await this.refresh();
       await this.enqueueSendItem(record.id);
+      const failure = this.transferFailures.get(record.id);
+      if (failure) {
+        this.transferFailures.delete(record.id);
+        throw new Error(failure);
+      }
       return;
     }
     await this.store.saveNote(this.role, title, textContent);
@@ -398,7 +404,7 @@ export class VelTransferManager {
     files: Array<{ name: string; type?: string; size: number; blob: Blob }>
   ): Promise<{ saved: number; errors: string[] }> {
     let saved = 0;
-    const savedIds: string[] = [];
+    const savedIds: Array<{ id: string; name: string }> = [];
     const errors: string[] = [];
     const check = this.role === 'TERMINAL' ? this.canSendImmediatelyNow() : { ok: false };
     if (this.role === 'TERMINAL' && !check.ok) {
@@ -436,19 +442,26 @@ export class VelTransferManager {
             updatedAt: now
           };
           this.transientItems.set(rec.id, rec);
-          savedIds.push(rec.id);
+          savedIds.push({ id: rec.id, name: cleanName });
         } else {
           await this.store.saveLocalFile(this.role, file);
+          saved++;
         }
-        saved++;
       } catch (err: any) {
         errors.push(err?.message || `No se pudo preparar ${file.name}`);
       }
     }
     await this.refresh();
     if (this.role === 'TERMINAL' && savedIds.length > 0) {
-      for (const id of savedIds) {
-        await this.enqueueSendItem(id);
+      for (const item of savedIds) {
+        await this.enqueueSendItem(item.id);
+        const failure = this.transferFailures.get(item.id);
+        if (failure) {
+          this.transferFailures.delete(item.id);
+          errors.push(`${item.name}: ${failure}`);
+        } else {
+          saved++;
+        }
       }
     }
     return { saved, errors };
@@ -617,6 +630,7 @@ export class VelTransferManager {
   }
 
   private async discardUnconfirmedTerminalItem(itemId: string, error: string, title?: string): Promise<void> {
+    this.transferFailures.set(itemId, error);
     await this.deleteTerminalItem(itemId);
     this.emitTransferError(itemId, error, title);
     await this.refresh();
