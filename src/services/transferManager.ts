@@ -150,9 +150,31 @@ export class VelTransferManager {
   public setRole(role: DeviceRole) {
     if (this.role === role) return;
     this.role = role;
+    if (role === 'TERMINAL') {
+      // Ocultar de inmediato cualquier dato que pudiera haberse cargado antes
+      // de recuperar el rol persistido; la limpieza física continúa a continuación.
+      this.items = [];
+      this.transientItems.clear();
+      this.incomingSessions.clear();
+      this.incomingQueue.clear();
+      this.stats = {
+        itemCount: 0,
+        totalBytes: 0,
+        quotaSupported: false,
+        usageBytes: null,
+        quotaBytes: null
+      };
+      this.emit();
+    }
     // La PWA arranca antes de conocer el rol persistido. Al resolver MÓVIL,
     // repetir la carga para ejecutar inmediatamente la limpieza de privacidad.
-    void this.refresh().catch(() => {});
+    void this.refresh().catch(() => {
+      this.emitTransferError(
+        'mobile-privacy-cleanup',
+        'No se pudo completar la limpieza local de privacidad. No utilices este teléfono como VEL MÓVIL hasta que la limpieza se complete.',
+        'Limpieza de privacidad'
+      );
+    });
   }
 
   public dispose(): void {
