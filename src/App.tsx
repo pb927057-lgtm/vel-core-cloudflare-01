@@ -887,7 +887,7 @@ export function App() {
     captured: CapturedVelFile
   ): Promise<CameraConfirmSaveResult> => {
     if (!transferManagerRef.current) {
-      const msg = 'El almacenamiento interno de VEL todavía no está listo. Intentá nuevamente.';
+      const msg = 'El servicio de transferencia de VEL todavía no está listo. Intentá nuevamente.';
       setActionNotice(msg);
       setTimeout(() => setActionNotice(null), 4500);
       return { saved: false, error: msg };
@@ -904,7 +904,7 @@ export function App() {
       if (res.errors.length > 0 || res.saved < 1) {
         const msg =
           res.errors[0] ||
-          'No se pudo guardar la captura en el almacenamiento interno de VEL.';
+          'No se pudo enviar la captura a VEL CORE.';
         setActionNotice(msg);
         setTimeout(() => setActionNotice(null), 4500);
         return { saved: false, error: msg };
@@ -913,7 +913,7 @@ export function App() {
     } catch (err: any) {
       const msg =
         err?.message ||
-        'Ocurrió un error al guardar la captura en el almacenamiento interno de VEL.';
+        'Ocurrió un error al enviar la captura a VEL CORE.';
       setActionNotice(msg);
       setTimeout(() => setActionNotice(null), 4500);
       return { saved: false, error: msg };
@@ -931,7 +931,7 @@ export function App() {
       setNoteBody('');
       setShowNoteComposer(false);
     } catch (err: any) {
-      setNoteError(err?.message || 'Escribe algún texto para guardar la nota.');
+      setNoteError(err?.message || 'Escribe algún texto para enviar la nota.');
     } finally {
       setIsSavingNote(false);
     }
@@ -943,7 +943,7 @@ export function App() {
     if (!transferManagerRef.current) {
       return {
         ok: false,
-        error: 'El almacenamiento interno de VEL todavía no está listo.'
+        error: 'El servicio de transferencia de VEL todavía no está listo.'
       };
     }
     try {
@@ -951,18 +951,18 @@ export function App() {
       if (payload.attachments.length > 0) {
         const fileRes = await transferManagerRef.current.addFiles(payload.attachments);
         if (fileRes.errors.length > 0) {
-          setActionNotice(`Registro guardado, pero un adjunto falló: ${fileRes.errors[0]}`);
+          setActionNotice(`La nota se envió al CORE, pero un adjunto falló: ${fileRes.errors[0]}`);
           setTimeout(() => setActionNotice(null), 5500);
           return { ok: true };
         }
       }
-      setActionNotice('Enviando registro de llamada a VEL CORE.');
+      setActionNotice('Registro de llamada enviado a VEL CORE.');
       setTimeout(() => setActionNotice(null), 4000);
       return { ok: true };
     } catch (err: any) {
       return {
         ok: false,
-        error: err?.message || 'No se pudo guardar el registro de llamada.'
+        error: err?.message || 'No se pudo enviar el registro de llamada.'
       };
     }
   };
@@ -1708,7 +1708,7 @@ export function App() {
                           : 'CONECTADO al servidor · VEL CORE no está en línea'
                         : isCore
                         ? 'Aún no vinculaste un VEL MÓVIL'
-                        : 'Conéctate a tu VEL CORE para enviar copias'}
+                        : 'Conéctate a tu VEL CORE para transferir contenido'}
                     </p>
                     <p className="text-xs text-[#94A3B8]">
                       {isPreviewRelayBlocked ? (
@@ -1892,11 +1892,11 @@ export function App() {
               <div className="flex-1 min-h-[200px] p-8 rounded-3xl bg-[#111C2E]/60 border border-dashed border-[#22324C] flex flex-col items-center justify-center text-center space-y-2">
                 <Shield className="w-8 h-8 text-[#64748B]" />
                 <p className="text-sm font-bold text-white">
-                  {isMovil ? 'Todavía no guardaste nada aquí' : 'Aún no hay copias guardadas'}
+                  {isMovil ? 'MÓVIL no conserva contenido personal' : 'Aún no hay copias guardadas'}
                 </p>
                 <p className="text-xs text-[#94A3B8] max-w-xs leading-relaxed">
                   {isMovil
-                    ? 'Elige una foto, vídeo, archivo o nota arriba. Se guardará aquí en este teléfono y podrás enviarlo a tu VEL CORE cuando esté conectado y con suscripción activa.'
+                    ? 'Selecciona una foto, vídeo, archivo o nota con CORE conectado. VEL lo transmite cifrado y lo conserva únicamente en CORE.'
                     : 'Cuando envíes fotos, archivos o notas desde tu VEL MÓVIL, aparecerán guardados aquí.'}
                 </p>
               </div>
@@ -2101,9 +2101,9 @@ export function App() {
               }`}
             >
               {isSavingNote
-                ? 'Guardando...'
+                ? (isMovil ? 'Enviando...' : 'Guardando...')
                 : isMovil
-                ? 'Guardar aquí y enviar al CORE'
+                ? 'Enviar al CORE'
                 : 'Guardar en VEL CORE'}
             </button>
           </form>
