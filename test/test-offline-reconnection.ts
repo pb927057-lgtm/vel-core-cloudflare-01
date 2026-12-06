@@ -541,9 +541,8 @@ async function runTests() {
     (coreClient as any).sendRelayPayload = async (payload: any) => {
       if (dropNextAck && payload?.kind === 'item_ack') {
         dropNextAck = false;
-        // Cortar conexión en MÓVIL justo antes de confirmar para simular corte previo al ACK
-        movOnline = false;
-        movClient.notifyNetworkOffline();
+        // CORE ya guardó el elemento. Se pierde únicamente el ACK de aplicación:
+        // el transporte sigue conectado, pero MÓVIL no recibe confirmación de persistencia.
         return { routed: false, operationId: 'dropped-ack', reason: 'SIMULATED_ACK_LOSS' };
       }
       return originalCoreSend(payload);
