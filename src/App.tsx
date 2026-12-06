@@ -91,7 +91,6 @@ import { VelLogo } from './components/VelLogo';
 export type SimpleStep = 'INSTALL_STEP' | 'CHOOSE_ROLE' | 'PAIRING_STEP' | 'HOME';
 
 const PRODUCTION_RELAY_WSS_URL = OFFICIAL_PRODUCTION_RELAY_WSS_URL;
-const OFFICIAL_BLOGGER_URL = 'https://proyecto-vel.blogspot.com';
 
 function getCompiledOrDefaultRelayConfig(): RelayServerConfigResponse {
   const viteConfigured = String((import.meta as any).env?.VITE_VEL_RELAY_WSS_URL || '').trim();
@@ -867,7 +866,7 @@ export function App() {
       if (!latestSub || latestSub.verification === 'unavailable' || latestSub.estado === 'desconocido') {
         setReactivateNotice(
           latestSub?.reason ||
-            'No se pudo confirmar la suscripciÃ³n con el servidor en este momento. Intenta de nuevo en unos segundos.'
+            'No se pudo confirmar la suscripción con el servidor en este momento. Intenta de nuevo en unos segundos.'
         );
       } else if (latestSub.active) {
         setReactivateNotice(
@@ -881,7 +880,7 @@ export function App() {
         );
       } else if (!latestSub.linked || latestSub.estado === 'sin_vincular') {
         setReactivateNotice(
-          'Este dispositivo aÃºn no tiene una suscripciÃ³n vinculada en el servidor. Inicia sesiÃ³n con tu cuenta VEL o accede desde Blogger.'
+          'Este dispositivo todavía no está vinculado a una cuenta VEL. Inicia sesión con el mismo correo utilizado al contratar.'
         );
       } else {
         setReactivateNotice(
@@ -1121,8 +1120,8 @@ export function App() {
     (effectiveSubStatus?.estado === 'conflicto_cuenta'
       ? 'VEL CORE y VEL MÃ“VIL deben pertenecer a la misma cuenta VEL con suscripciÃ³n activa.'
       : !effectiveSubStatus?.linked || effectiveSubStatus?.estado === 'sin_vincular'
-      ? 'Instalar y configurar cada telÃ©fono es libre, pero necesitas una suscripciÃ³n activa en Blogger en ambos telÃ©fonos para emparejar o transferir.'
-      : 'Tus fotos, archivos y notas guardados en este telÃ©fono siguen intactos y tu vinculaciÃ³n no se borrarÃ¡. Regulariza tu suscripciÃ³n en Blogger para operar entre tus telÃ©fonos.');
+      ? 'Los dos teléfonos deben estar vinculados a la misma cuenta VEL con una suscripción activa para emparejar y transferir.'
+      : 'Tus archivos locales siguen intactos. Actualiza el estado de tu cuenta para volver a operar entre tus teléfonos.');
   const isPreviewRelayBlocked = isPreviewEnv && !relayConfig.configured;
   const connectionDisplay = getVelConnectionDisplayStatus({
     isNetworkOnline: isOnline,
@@ -1386,35 +1385,6 @@ export function App() {
                 </div>
               </button>
 
-              <a
-                href={OFFICIAL_CONTRACT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full p-5 rounded-3xl bg-[#111C2E] hover:bg-[#18263E] border-2 border-[#F59E0B]/50 hover:border-[#F59E0B] text-left transition-all active:scale-[0.99] cursor-pointer shadow-lg flex items-center gap-4"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-[#F59E0B]/15 border border-[#F59E0B]/40 flex items-center justify-center text-[#F59E0B] shrink-0">
-                  <FileText className="w-6 h-6" />
-                </div>
-                <div className="space-y-1">
-                  <span className="text-base font-extrabold text-white block">
-                    CONTRATAR VEL
-                  </span>
-                  <span className="text-xs text-[#CBD5E1] block leading-relaxed">
-                    Consulta los tÃ©rminos y condiciones y contrata tu suscripciÃ³n oficial de VEL.
-                  </span>
-                </div>
-              </a>
-            </div>
-
-            <div className="text-center pt-2">
-              <a
-                href={OFFICIAL_CONTRACT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs text-[#94A3B8] hover:text-[#00CFE8] underline"
-              >
-                TÃ©rminos y condiciones de uso
-              </a>
             </div>
           </div>
         )}
@@ -1448,25 +1418,15 @@ export function App() {
                 <div className="p-4 rounded-2xl bg-[#F59E0B]/15 border border-[#F59E0B]/40 space-y-2.5 text-xs text-[#FDE68A]">
                   <strong className="block text-sm text-white">{subTitle}</strong>
                   <p className="leading-relaxed">{subDescription}</p>
-                  <div className="flex flex-wrap gap-2">
-                    <a
-                      href={OFFICIAL_BLOGGER_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[40px] px-3.5 rounded-xl bg-[#00CFE8] text-[#0B1220] font-extrabold text-xs inline-flex items-center justify-center"
-                    >
-                      Ir a Blogger
-                    </a>
-                    <button
-                      type="button"
-                      disabled={isReactivating}
-                      onClick={() => void handleReactivateSubscription()}
-                      className="min-h-[40px] px-3.5 rounded-xl bg-[#18263E] hover:bg-[#22324C] border border-[#22324C] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {isReactivating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>Ya paguÃ© â€” Verificar estado</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={isReactivating}
+                    onClick={() => void handleReactivateSubscription()}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-[#18263E] hover:bg-[#22324C] border border-[#22324C] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {isReactivating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Actualizar estado</span>
+                  </button>
                 </div>
               )}
 
@@ -1744,15 +1704,7 @@ export function App() {
                     )}
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <a
-                    href={OFFICIAL_BLOGGER_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[44px] px-4 rounded-xl bg-[#00CFE8] hover:bg-[#00b8ce] text-[#0B1220] font-extrabold text-xs inline-flex items-center justify-center"
-                  >
-                    Ir a Blogger
-                  </a>
+                <div>
                   <button
                     type="button"
                     disabled={isReactivating}
@@ -1760,7 +1712,7 @@ export function App() {
                     className="min-h-[44px] px-4 rounded-xl bg-[#18263E] hover:bg-[#22324C] border border-[#22324C] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {isReactivating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Ya paguÃ© â€” Verificar estado</span>
+                    <span>Actualizar estado</span>
                   </button>
                 </div>
               </div>
