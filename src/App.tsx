@@ -765,6 +765,25 @@ export function App() {
             }
           } catch {}
         }
+
+        // Si el pase de activación llegó en la URL antes de crear la identidad,
+        // syncPersistedDeviceSession lo recupera del almacenamiento local y lo vincula
+        // ahora que el dispositivo ya existe en el servidor.
+        if (res.registeredInServer) {
+          try {
+            const syncRes = await syncPersistedDeviceSession();
+            if (syncRes?.identity) {
+              finalIdentity = syncRes.identity;
+            }
+            if (syncRes?.subscriptionStatus) {
+              setSessionSubStatus(syncRes.subscriptionStatus);
+            }
+            if (!syncRes?.synced && syncRes?.error) {
+              setSetupError(syncRes.error);
+            }
+          } catch {}
+        }
+
         setIdentity(finalIdentity);
         transferManagerRef.current?.setRole(finalIdentity.role);
         setFilterTab('all');
