@@ -898,7 +898,7 @@ export class VelTransferManager {
   }
 
   private async processCoreIncomingPayload(senderId: string, payload: RelayDataPayload): Promise<void> {
-    if (this.isDisposed || this.isDeviceRevokedNow()) return;
+    if (this.isDisposed || this.role !== 'CORE' || this.isDeviceRevokedNow()) return;
 
     if (payload.kind === 'note') {
       try {
