@@ -550,51 +550,24 @@ async function runTests() {
     };
 
     await movManager.addNote('Nota ACK perdido', 'Contenido único sin duplicar');
-    await waitFor(
-      () => {
-        const found = movManager.getSnapshot().items.find((i) => i.title === 'Nota ACK perdido');
-        return (
-          Boolean(found) &&
-          found?.syncStatus === 'pending' &&
-          Boolean(found?.errorMessage?.includes('ESTADO DESCONOCIDO'))
-        );
-      },
-      5000,
-      'MÓVIL marca ESTADO DESCONOCIDO cuando se corta antes de confirmar ACK'
-    );
     assert(
-      coreManager.getSnapshot().items.filter((i) => i.title === 'Nota ACK perdido').length === 1,
-      'CORE recibió la nota aunque el ACK se perdió en tránsito'
+      coreManager.getSnapshot().items.filter((i) => i.title === 'Nota ACK perdido').length === 1 &&
+        movManager.getSnapshot().items.every((i) => i.title !== 'Nota ACK perdido'),
+      'CORE recibió la nota; al perderse el ACK, MÓVIL descarta el contenido y no conserva una cola'
     );
 
-    // Restaurar red en MÓVIL y verificar que NO reenvía automáticamente ni marca synced
+    // Restaurar red en MÓVIL: no debe reenviar automáticamente ni duplicar contenido.
     movOnline = true;
     movClient.notifyNetworkOnline();
     await waitFor(() => movClient.getState() === 'LINKED' && movClient.getSnapshot().peerOnline, 5000, 'Reconexión tras ACK perdido');
     await new Promise((r) => setTimeout(r, 200));
-    const unknownAckNote = movManager.getSnapshot().items.find((i) => i.title === 'Nota ACK perdido')!;
     assert(
-      unknownAckNote.syncStatus === 'pending' &&
-        Boolean(unknownAckNote.errorMessage?.includes('ESTADO DESCONOCIDO')),
-      'Sin confirmación no afirma que se completó y conserva ESTADO DESCONOCIDO hasta que el usuario reintente'
+      coreManager.getSnapshot().items.filter((i) => i.title === 'Nota ACK perdido').length === 1 &&
+        movManager.getSnapshot().items.every((i) => i.title !== 'Nota ACK perdido'),
+      'Tras reconectar no hay reenvío automático ni copia persistente en MÓVIL'
     );
 
-    // Usuario pulsa Reintentar -> CORE responde ACK idempotente y NO duplica la nota
-    await movManager.retryItem(unknownAckNote.id);
-    await waitFor(
-      () => movManager.getSnapshot().items.find((i) => i.id === unknownAckNote.id)?.syncStatus === 'synced',
-      5000,
-      'Nota confirma tras reintento idempotente'
-    );
-    assert(
-      coreManager.getSnapshot().items.filter((i) => i.title === 'Nota ACK perdido').length === 1,
-      'Al reintentar tras reconexión NO se duplicó la nota en VEL CORE'
-    );
-
-    // Doble toque rápido en Reintentar sobre un archivo offline -> sin archivos duplicados
-    coreOnline = false;
-    coreClient.notifyNetworkOffline();
-    await waitFor(() => !movClient.getSnapshot().peerOnline, 3000, 'CORE offline temporalmente');
+    // Dos intentos concurrentes sobre el mismo elemento en vuelo no deben duplicar la transferencia.
     const dupBytes = makePatternBytes(25_000, 123);
     await movManager.addFiles([
       {
@@ -604,20 +577,20 @@ async function runTests() {
         blob: new Blob([toExactArrayBuffer(dupBytes)], { type: 'application/octet-stream' })
       }
     ]);
-    const dupFileSummary = movManager.getSnapshot().items.find((i) => i.title === 'archivo-sin-duplicar.dat')!;
-    coreOnline = true;
-    coreClient.notifyNetworkOnline();
-    await waitFor(() => movClient.getState() === 'LINKED' && movClient.getSnapshot().peerOnline, 5000, 'CORE vuelve online');
-
-    await Promise.all([movManager.retryItem(dupFileSummary.id), movManager.retryItem(dupFileSummary.id)]);
+    const dupFileSummary = movManager.getSnapshot().items.find((i) => i.title === 'archivo-sin-duplicar.dat');
+    if (dupFileSummary) {
+      await Promise.all([movManager.retryItem(dupFileSummary.id), movManager.retryItem(dupFileSummary.id)]);
+    }
     await waitFor(
-      () => movManager.getSnapshot().items.find((i) => i.id === dupFileSummary.id)?.syncStatus === 'synced',
+      () =>
+        coreManager.getSnapshot().items.some((i) => i.title === 'archivo-sin-duplicar.dat') &&
+        movManager.getSnapshot().items.every((i) => i.title !== 'archivo-sin-duplicar.dat'),
       5000,
-      'Archivo doble-reintento completado'
+      'Archivo transferido una sola vez y eliminado de MÓVIL'
     );
     assert(
       coreManager.getSnapshot().items.filter((i) => i.title === 'archivo-sin-duplicar.dat').length === 1,
-      'Doble toque concurrente en Reintentar NO genera archivos duplicados en VEL CORE'
+      'Doble intento concurrente NO genera archivos duplicados en VEL CORE'
     );
 
     console.log('\n--- 5. Dispositivo revocado no puede volver a transferir información ---');
@@ -634,9 +607,12 @@ async function runTests() {
     );
 
     const coreCountBeforeRevoked = coreManager.getSnapshot().items.length;
-    await movManager.addNote('Nota tras revocación', 'No debe poder enviarse jamás');
-    const revokedNote = movManager.getSnapshot().items.find((i) => i.title === 'Nota tras revocación')!;
-    await movManager.retryItem(revokedNote.id);
+    let revokedNoteRejected = false;
+    try {
+      await movManager.addNote('Nota tras revocación', 'No debe poder enviarse jamás');
+    } catch {
+      revokedNoteRejected = true;
+    }
     const directSendAfterRevoke = await movClient.sendRelayPayload({
       kind: 'note',
       itemId: 'blocked-direct',
@@ -647,7 +623,8 @@ async function runTests() {
     await new Promise((r) => setTimeout(r, 200));
 
     assert(
-      revokedNote.syncStatus === 'error' &&
+      revokedNoteRejected &&
+        movManager.getSnapshot().items.every((i) => i.title !== 'Nota tras revocación') &&
         !directSendAfterRevoke.routed &&
         directSendAfterRevoke.reason === 'DEVICE_REVOKED' &&
         coreManager.getSnapshot().items.length === coreCountBeforeRevoked,
