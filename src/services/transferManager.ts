@@ -246,7 +246,8 @@ export class VelTransferManager {
           );
         }
       }
-      await this.store.clearIncomingChunks?.();
+      await this.store.clearIncomingChunks();
+      await this.store.clearLegacyPersonalStores();
       if (legacyMovilItems.length > 0) {
         items = await this.store.listItems();
       }
