@@ -130,12 +130,6 @@ function createMemoryDeviceStore(initialSub?: SuscriptorAdminRecord): DeviceTran
           const s = subs.get(uid);
           return s ? { ...s } : null;
         },
-        async findSubscribersByEmailInTx(email) {
-          const norm = email.trim().toLowerCase();
-          return Array.from(subs.values())
-            .filter((s) => s.email.trim().toLowerCase() === norm)
-            .map((s) => ({ ...s }));
-        },
         setSubscriberInTx(uid, record, merge) {
           const cur = subs.get(uid);
           subs.set(uid, merge && cur ? ({ ...cur, ...record } as SuscriptorAdminRecord) : ({ ...record } as SuscriptorAdminRecord));
