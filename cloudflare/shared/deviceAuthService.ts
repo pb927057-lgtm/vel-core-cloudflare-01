@@ -89,6 +89,7 @@ export interface DeviceTransactionStore {
   updateSubscriberStatus?: (uid: string, patch: Partial<SuscriptorAdminRecord>) => Promise<void>;
   listDevicesBySubscriptionUid?: (subscriptionUid: string) => Promise<DeviceRecord[]>;
   hasAcceptedContract?: (uid: string, version: string) => Promise<boolean>;
+  deleteSubscriberEmail?: (uid: string) => Promise<void>;
 }
 
 export function isValidDeviceIdForRole(deviceId: string, role: DeviceRole): boolean {
@@ -1142,8 +1143,7 @@ export async function ensureSubscriberAccountAtomic(
   }
 
   const nowIso = now.toISOString();
-
-  return store.runTransaction(async (ctx) => {
+  const outcome = await store.runTransaction(async (ctx) => {
     const existingByUid = ctx.getSubscriberInTx
       ? await ctx.getSubscriberInTx(cleanUid)
       : store.getSubscriber
@@ -1169,28 +1169,10 @@ export async function ensureSubscriberAccountAtomic(
       };
     }
 
-    if (ctx.findSubscribersByEmailInTx) {
-      const sameEmailDocs = await ctx.findSubscribersByEmailInTx(cleanEmail);
-      const conflict = sameEmailDocs.find(
-        (doc) =>
-          doc.uid !== cleanUid &&
-          doc.estado !== 'cancelado' &&
-          !doc.bajaSolicitadaEl
-      );
-      if (conflict) {
-        return {
-          ok: false,
-          statusCode: 409,
-          code: 'DUPLICATE_ACCOUNT_EMAIL',
-          reason:
-            'Ya existe una cuenta VEL registrada con este correo electrónico bajo otra sesión. Utiliza tu cuenta original para evitar duplicados.'
-        };
-      }
-    }
-
+    // Firebase Authentication es la autoridad del correo. Firestore solo conserva
+    // el UID aleatorio/técnico de la cuenta y el estado comercial, nunca el email.
     const newRecord: SuscriptorAdminRecord = {
       uid: cleanUid,
-      email: cleanEmail,
       estado: 'pendiente_pago',
       plan: null,
       fechaAlta: nowIso,
@@ -1214,6 +1196,12 @@ export async function ensureSubscriberAccountAtomic(
       subscriber: newRecord
     };
   });
+
+  if (outcome.ok && store.deleteSubscriberEmail) {
+    await store.deleteSubscriberEmail(cleanUid);
+  }
+
+  return outcome;
 }
 
 export function toAccountDeviceSummary(device: DeviceRecord): AccountDeviceSummary {
@@ -1450,6 +1438,9 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
     },
     async updateSubscriberStatus(uid: string, patch: Partial<SuscriptorAdminRecord>): Promise<void> {
       await client.updateDocument(`suscriptores/${uid}`, patch);
+    },
+    async deleteSubscriberEmail(uid: string): Promise<void> {
+      await client.deleteDocumentFields(`suscriptores/${uid}`, ['email']);
     },
     async listDevicesBySubscriptionUid(subscriptionUid: string): Promise<DeviceRecord[]> {
       const rows = await client.runQuery<DeviceRecord>('', {
