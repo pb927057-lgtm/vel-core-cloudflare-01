@@ -448,7 +448,7 @@ export class VelTransferManager {
     await this.refresh();
     if (this.role === 'TERMINAL' && savedIds.length > 0) {
       for (const id of savedIds) {
-        void this.enqueueSendItem(id);
+        await this.enqueueSendItem(id);
       }
     }
     return { saved, errors };
