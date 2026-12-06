@@ -347,17 +347,24 @@ async function main() {
         );
       }
       if (url.endsWith(':runQuery')) {
+        const queryBody = JSON.parse(String(init?.body || '{}'));
+        const collectionId = queryBody?.structuredQuery?.from?.[0]?.collectionId;
+        const isPreferenceQuery = collectionId === 'preferencias_pago';
         return new Response(
           JSON.stringify([
             {
               document: {
-                name: 'projects/proyecto-vel/databases/(default)/documents/pagos_procesados/PAY_1',
-                fields: {
-                  paymentId: { stringValue: 'PAY_1' },
-                  uid: { stringValue: 'USR_TX' },
-                  status: { stringValue: 'approved' },
-                  grantedDays: { integerValue: '30' }
-                }
+                name: isPreferenceQuery
+                  ? 'projects/proyecto-vel/databases/(default)/documents/preferencias_pago/PRF_1'
+                  : 'projects/proyecto-vel/databases/(default)/documents/pagos_procesados/PAY_1',
+                fields: isPreferenceQuery
+                  ? { uid: { stringValue: 'USR_TX' }, email: { stringValue: 'legacy@vel.test' } }
+                  : {
+                      paymentId: { stringValue: 'PAY_1' },
+                      uid: { stringValue: 'USR_TX' },
+                      status: { stringValue: 'approved' },
+                      grantedDays: { integerValue: '30' }
+                    }
               }
             }
           ]),
@@ -376,7 +383,10 @@ async function main() {
         rollbackCalls++;
         return new Response(JSON.stringify({}), { status: 200 });
       }
-      if (url.includes('/documents/suscriptores/USR_TX?currentDocument.exists=true')) {
+      if (
+        url.includes('/documents/suscriptores/USR_TX?currentDocument.exists=true') ||
+        url.includes('/documents/preferencias_pago/PRF_1?currentDocument.exists=true')
+      ) {
         deleteFieldCalls++;
         return new Response(JSON.stringify({}), { status: 200 });
       }
@@ -409,6 +419,12 @@ async function main() {
     assert.ok(deviceStore);
     await client.deleteDocumentFields('suscriptores/USR_TX', ['email']);
     assert.equal(deleteFieldCalls, 1, 'Firestore debe poder borrar el campo email existente');
+    await deviceStore.deleteLegacyAccountEmails?.('USR_TX');
+    assert.equal(
+      deleteFieldCalls,
+      3,
+      'La limpieza de cuenta elimina email del suscriptor y de sus preferencias de pago heredadas'
+    );
 
     await assert.rejects(
       () =>
