@@ -387,8 +387,10 @@ async function runTests() {
     store: movLocalStore
   });
   let legacyCleanupNotified = false;
+  let reversePayloadRejected = false;
   movManager.onTransferError((event) => {
     if (event.title === 'Envío anterior') legacyCleanupNotified = true;
+    if (event.title === 'Contenido entrante rechazado') reversePayloadRejected = true;
   });
 
   try {
@@ -429,7 +431,48 @@ async function runTests() {
     );
     assert(true, 'Ambos teléfonos pasan a LINKED y se ven en línea');
 
-    console.log('\n--- 2. Envío de nota: custodia final exclusiva en CORE ---');
+    console.log('\n--- 2. MÓVIL rechaza cualquier contenido entrante desde Relay ---');
+    const reverseNoteRoute = await coreClient.sendRelayPayload({
+      kind: 'note',
+      itemId: 'CORE-TO-MOVIL-NOTE',
+      title: 'No debe llegar a MÓVIL',
+      textContent: 'Contenido privado de prueba',
+      createdAt: Date.now()
+    });
+    const reverseFileStartRoute = await coreClient.sendRelayPayload({
+      kind: 'file_start',
+      itemId: 'CORE-TO-MOVIL-FILE',
+      fileKind: 'file',
+      title: 'no-debe-guardarse.txt',
+      mimeType: 'text/plain',
+      sizeBytes: 4,
+      totalChunks: 1,
+      sha256Hex: 'a'.repeat(64),
+      createdAt: Date.now()
+    });
+    const reverseFileChunkRoute = await coreClient.sendRelayPayload({
+      kind: 'file_chunk',
+      itemId: 'CORE-TO-MOVIL-FILE',
+      chunkIndex: 0,
+      totalChunks: 1,
+      dataBase64: Buffer.from('test').toString('base64')
+    });
+    await waitFor(
+      () => reversePayloadRejected,
+      3000,
+      'MÓVIL rechaza contenido entrante'
+    );
+    assert(
+      reverseNoteRoute.routed &&
+        reverseFileStartRoute.routed &&
+        reverseFileChunkRoute.routed &&
+        movStorage.items.size === 0 &&
+        movStorage.incomingChunks.size === 0 &&
+        movManager.getSnapshot().items.length === 0,
+      'Aunque el Relay enrute una nota y fragmentos hacia MÓVIL, no se guardan en IndexedDB ni RAM como contenido recibido'
+    );
+
+    console.log('\n--- 3. Envío de nota: custodia final exclusiva en CORE ---');
     await movManager.addNote('Clave WiFi casa', 'Red: CasaVel_5G / Clave: 99887766');
 
     await waitFor(
@@ -446,7 +489,7 @@ async function runTests() {
       'CORE conserva la nota y MÓVIL elimina su copia temporal tras la confirmación'
     );
 
-    console.log('\n--- 3. Envío de archivo multi-fragmento (>300 KB) ---');
+    console.log('\n--- 4. Envío de archivo multi-fragmento (>300 KB) ---');
     const binaryPayload = makePatternBytes(VEL_CHUNK_SIZE_BYTES * 2 + 45_123, 123);
     await movManager.addFiles([
       {
@@ -472,7 +515,7 @@ async function runTests() {
       'CORE reconstruye el archivo bit a bit y MÓVIL elimina su copia temporal tras el ACK'
     );
 
-    console.log('\n--- 4. Sin conexión: no guardar contenido ni crear cola persistente ---');
+    console.log('\n--- 5. Sin conexión: no guardar contenido ni crear cola persistente ---');
     coreClient.disconnect();
     await waitFor(() => !movClient.getSnapshot().peerOnline, 3000, 'MÓVIL detecta CORE offline');
 
