@@ -25,6 +25,10 @@ jobs:
         run: npm run build
       - name: TypeScript check
         run: npm run lint
+      - name: PWA manifest and service worker validation
+        run: |
+          node --check public/sw.js
+          node -e "JSON.parse(require('fs').readFileSync('public/manifest.json', 'utf8'))"
       - name: Cloudflare API regression tests
         run: npx tsx test/test-cloudflare-functions.ts
       - name: CORE-only file transfer tests
