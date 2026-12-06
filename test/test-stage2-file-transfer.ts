@@ -150,6 +150,9 @@ function createMemoryUnifiedStorage(): VelUnifiedStorageAdapter & {
       }
       return deleted;
     },
+    async clearIncomingChunks() {
+      incomingChunks.clear();
+    },
     async close() {}
   };
 }
@@ -328,6 +331,19 @@ async function runTests() {
     size: 18,
     blob: new Blob(['contenido heredado'], { type: 'text/plain' })
   });
+  const legacyIncomingCoreCopy = await movLocalStore.saveNote(
+    'CORE',
+    'Copia entrante heredada',
+    'Contenido recibido por una versión anterior en MÓVIL',
+    { syncStatus: 'synced' }
+  );
+  await movStorage.putIncomingChunk({
+    chunkKey: 'fragmento-huerfano:0',
+    itemId: 'fragmento-huerfano',
+    chunkIndex: 0,
+    data: toExactArrayBuffer(new Uint8Array([1, 2, 3, 4])),
+    updatedAt: Date.now()
+  });
 
   const coreUid = 'uid-stage2-core';
   const movUid = 'uid-stage2-mov';
@@ -398,14 +414,19 @@ async function runTests() {
       async () =>
         (await movLocalStore.getItem(legacyMobileNote.id)) === null &&
         (await movLocalStore.getItem(legacyMobileFile.id)) === null &&
+        (await movLocalStore.getItem(legacyIncomingCoreCopy.id)) === null &&
+        movStorage.incomingChunks.size === 0 &&
         legacyCleanupNotified &&
         movManager.getSnapshot().items.length === 0,
       3000,
       'Migración elimina de IndexedDB los contenidos heredados de MÓVIL'
     );
     assert(
-      legacyCleanupNotified && movManager.getSnapshot().items.length === 0,
-      'La migración elimina copias heredadas y notifica el estado mínimo sin conservar contenido'
+      legacyCleanupNotified &&
+        movManager.getSnapshot().items.length === 0 &&
+        movStorage.items.size === 0 &&
+        movStorage.incomingChunks.size === 0,
+      'La migración elimina notas, archivos, copias entrantes y fragmentos heredados de MÓVIL'
     );
     console.log('--- 1. Conexión y emparejamiento en 1 paso (código numérico) ---');
     coreClient.connect(wssUrl);
