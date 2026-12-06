@@ -1338,7 +1338,7 @@ async function main() {
     assert.equal(bajaRes.status, 200);
     const bajaBody = await bajaRes.json();
     assert.equal(bajaBody.accountDeactivated, true);
-    assert.deepEqual(bajaBody.revokedDeviceIds, ['VEL-CORE-AABBCCDDEEFF']);
+    assert.deepEqual(bajaBody.revokedDeviceIds.sort(), ['VEL-CORE-AABBCCDDEEFF', 'VEL-MOV-112233445566']);
     assert.equal(bajaBody.authAccountDeleted, true);
   });
 
