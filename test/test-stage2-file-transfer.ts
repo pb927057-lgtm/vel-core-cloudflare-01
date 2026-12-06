@@ -395,7 +395,9 @@ async function runTests() {
     await waitFor(
       async () =>
         (await movLocalStore.getItem(legacyMobileNote.id)) === null &&
-        (await movLocalStore.getItem(legacyMobileFile.id)) === null,
+        (await movLocalStore.getItem(legacyMobileFile.id)) === null &&
+        legacyCleanupNotified &&
+        movManager.getSnapshot().items.length === 0,
       3000,
       'Migración elimina de IndexedDB los contenidos heredados de MÓVIL'
     );
