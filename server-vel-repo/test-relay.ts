@@ -7,15 +7,15 @@ import {
   DeviceLinkRecord,
   DeviceRecord,
   SuscriptorAdminRecord
-} from './shared/types';
+} from '../server-vel-repo/shared/types';
 import {
   DeviceTransactionContext,
   DeviceTransactionStore
-} from './shared/deviceAuthService';
+} from '../server-vel-repo/shared/deviceAuthService';
 import {
   generateDeviceCryptoMaterial,
   generateRandomDeviceId
-} from './crypto/deviceCrypto';
+} from '../src/crypto/deviceCrypto';
 
 function withTimeout<T>(promise: Promise<T>, ms: number, errorMsg: string): Promise<T> {
   let timer: NodeJS.Timeout;
@@ -156,7 +156,7 @@ async function authenticateDirectSocket(
 async function runAllRelayTests() {
   console.log('=== PRUEBAS UNITARIAS DEL SERVIDOR RELAY SIMPLIFICADO (VEL 0.1) ===\n');
 
-  const testDataDir = path.join(process.cwd(), 'test-data');
+  const testDataDir = path.join(process.cwd(), 'server-vel', 'test-data');
   if (fs.existsSync(testDataDir)) {
     fs.rmSync(testDataDir, { recursive: true, force: true });
   }
@@ -464,7 +464,7 @@ async function runAllRelayTests() {
     if (!blockedAfterRestart) throw new Error('Terminal revocado no fue bloqueado tras reinicio');
     await server2.stop();
 
-    console.log('\n[PRUEBA 6] Pausa automática al vencer suscripción mensual y reactivación sin re-emparejar...');
+    console.log('\n[PRUEBA 6] Pausa automática tras los 10 días de tolerancia y reactivación sin re-emparejar...');
     const subDb = createMemoryDeviceStore();
     const subUid = 'sub-relay-life-1';
     subDb.subscribers.set(subUid, {
@@ -473,8 +473,9 @@ async function runAllRelayTests() {
       estado: 'vencido',
       plan: 'Suscripción mensual VEL',
       modalidadComercial: 'manual_30d',
-      fechaAlta: new Date(Date.now() - 31 * 86_400_000).toISOString(),
-      venceEl: new Date(Date.now() - 86_400_000).toISOString()
+      fechaAlta: new Date(Date.now() - 41 * 86_400_000).toISOString(),
+      // La prueba debe bloquear solo después de superar los 10 días de tolerancia de VEL.
+      venceEl: new Date(Date.now() - 11 * 86_400_000).toISOString()
     });
 
     const coreSubMat = await generateDeviceCryptoMaterial('CORE');
@@ -646,11 +647,11 @@ async function runAllRelayTests() {
     if (fs.existsSync(testDataDir)) {
       fs.rmSync(testDataDir, { recursive: true, force: true });
     }
-    console.log(' -> PASÓ: Suscripción vencida pausa Relay sin revocar y se reactiva al renovar.');
+    console.log(' -> PASÓ: Tras superar los 10 días de tolerancia, Relay pausa sin revocar y se reactiva al renovar.');
 
     await runPairingConcurrencyTests(testDataDir, verifyToken, validHeaders);
 
-    console.log('\n=== RESULTADO FINAL: TODAS LAS PRUEBAS DE server-vel-repo/test-relay.ts PASARON ===\n');
+    console.log('\n=== RESULTADO FINAL: TODAS LAS PRUEBAS DE server-vel/test-relay.ts PASARON ===\n');
   } finally {
     try {
       coreWs?.close();

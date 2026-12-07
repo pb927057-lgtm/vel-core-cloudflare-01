@@ -9,7 +9,7 @@ import {
   hasFirebaseAdminCredentials,
   TokenVerificationResult,
   verifyUserTokenStrict
-} from './shared/firebaseAdmin';
+} from '../server-vel-repo/shared/firebaseAdmin';
 import {
   confirmDevicePairingAtomic,
   ConfirmPairingOutcome,
@@ -19,18 +19,18 @@ import {
   isValidDeviceIdForRole,
   revokeDeviceAuthorizationAtomic,
   verifyPeerCommunicationAuthorization
-} from './shared/deviceAuthService';
+} from '../server-vel-repo/shared/deviceAuthService';
 import {
   resolveLiveSubscriptionStatus,
   verifyPairSubscriptionAccess
-} from './shared/subscriptionAccess';
+} from '../server-vel-repo/shared/subscriptionAccess';
 import type {
   AuthorizationRecord as FirestoreAuthorizationRecord,
   DeviceLinkRecord,
   DeviceRecord,
   DeviceRole
-} from './shared/types';
-import type { SubscriptionRuntimeStatus } from './contracts/velContracts';
+} from '../server-vel-repo/shared/types';
+import type { SubscriptionRuntimeStatus } from '../src/contracts/velContracts';
 
 export interface AuthorizationRecord {
   terminalId: string;
@@ -188,7 +188,7 @@ export class VelRelayServer {
   constructor(portOrOptions: number | VelRelayServerOptions = 8080, storageDir?: string) {
     if (typeof portOrOptions === 'object' && portOrOptions !== null) {
       this.port = portOrOptions.port ?? parseInt(process.env.RELAY_PORT || '8080', 10);
-      this.dataDir = portOrOptions.storageDir || path.join(process.cwd(), 'data');
+      this.dataDir = portOrOptions.storageDir || path.join(process.cwd(), 'server-vel', 'data');
       this.customDeviceStore = portOrOptions.deviceStore;
       this.customVerifyToken = portOrOptions.verifyToken;
       this.customHasDbCredentials = portOrOptions.hasDbCredentials;
@@ -208,7 +208,7 @@ export class VelRelayServer {
       };
     } else {
       this.port = portOrOptions;
-      this.dataDir = storageDir || path.join(process.cwd(), 'data');
+      this.dataDir = storageDir || path.join(process.cwd(), 'server-vel', 'data');
       this.options = {
         maxConnections: DEFAULT_MAX_CONNECTIONS,
         maxPayloadBytes: DEFAULT_MAX_PAYLOAD_BYTES,

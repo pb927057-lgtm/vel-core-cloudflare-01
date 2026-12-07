@@ -8,6 +8,7 @@ on:
     branches:
       - main
       - "fix/**"
+      - "integracion/**"
   pull_request:
     branches:
       - main
@@ -57,7 +58,7 @@ jobs:
       - name: End-to-end encryption tests
         run: npx tsx test/test-relay-e2ee.ts
       - name: WebSocket relay authorization and RAM-only tests
-        run: npx tsx server-vel/test-relay.ts
+        run: npx tsx server-vel-repo/test-relay.ts
       - name: Pairing and subscription access tests
         run: |
           npx tsx test/test-pairing-states-controlled.ts
