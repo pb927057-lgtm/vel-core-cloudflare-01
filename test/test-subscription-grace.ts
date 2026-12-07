@@ -36,7 +36,16 @@ const accessDay10 = evaluateSubscriberAccess(subscriber, day10);
 assert(!accessDay10.active, 'El acceso se suspende al cumplirse los 10 días completos');
 assert(accessDay10.estado === 'suspendido', 'El estado final tras la tolerancia es suspendido');
 
-const previouslySuspended: SuscriptorAdminRecord = {\n  ...subscriber,\n  estado: 'suspendido'\n};\nassert(\n  evaluateSubscriberAccess(previouslySuspended, day9).active,\n  'Una cuenta suspendida por la regla anterior de 7 días recupera la tolerancia hasta el día 10'\n);\n\nconst graceSubscriber: SuscriptorAdminRecord = {
+const previouslySuspended: SuscriptorAdminRecord = {
+  ...subscriber,
+  estado: 'suspendido'
+};
+assert(
+  evaluateSubscriberAccess(previouslySuspended, day9).active,
+  'Una cuenta suspendida por la regla anterior de 7 días recupera la tolerancia hasta el día 10'
+);
+
+const graceSubscriber: SuscriptorAdminRecord = {
   ...subscriber,
   estado: 'en_gracia'
 };
@@ -55,8 +64,8 @@ assert(
   'El pago durante la tolerancia inicia 30 días completos desde la fecha del pago'
 );
 assert(
-  renewalDuringGrace.baseUsed === 'vigente',
-  'La renovación durante tolerancia toma como base la fecha del pago'
+  renewalDuringGrace.baseUsed === 'fecha_actual',
+  'La renovación durante tolerancia toma como base la fecha actual del pago'
 );
 
 const day11 = new Date(expiry.getTime() + 11 * 24 * 60 * 60 * 1000);
