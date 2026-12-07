@@ -483,6 +483,18 @@ async function main() {
     assert.equal(confBody.configured, true);
     assert.equal(confBody.wssUrl, 'wss://server-vel.onrender.com');
 
+    const insecure = await handleRelayConfig({
+      request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
+      env: { VEL_RELAY_WSS_URL: 'ws://server-vel.onrender.com' }
+    });
+    assert.equal((await insecure.json()).configured, false);
+
+    const malformed = await handleRelayConfig({
+      request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
+      env: { VEL_RELAY_WSS_URL: 'wss://user:pass@server-vel.onrender.com' }
+    });
+    assert.equal((await malformed.json()).configured, false);
+
     const badMethod = await handleRelayConfig({
       request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'POST' }),
       env: {}
