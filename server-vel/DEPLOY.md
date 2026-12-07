@@ -35,7 +35,7 @@ El Relay de VEL es **directo y sin nube para tus archivos**:
 
 - **Comando de instalación (Build):** `npm install`
 - **Comando de arranque (Start):** `npm run relay:start`
-- **Health Check path:** `/health` (responde JSON HTTP `200` con `status: "UP"` y `firebaseAdminConfigured`).
+- **Health Check path:** `/health` (responde HTTP `200` con `status: "UP"` solo cuando Firebase Admin está configurado; si falta configuración responde HTTP `503` con `status: "DEGRADED"`).
 
 ### B. En Cloudflare Workers (`vel-core-cloudflare-01`)
 
