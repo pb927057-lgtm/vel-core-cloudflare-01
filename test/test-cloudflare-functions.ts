@@ -3,15 +3,18 @@ import {
   clearFirebaseJwksCacheForTests,
   clearOAuthTokenCacheForTests,
   FirestoreRestClient,
+  isNonAnonymousFirebaseToken,
+  isUserAdmin,
   normalizePemPrivateKey,
   verifyUserTokenStrict
 } from '../cloudflare/shared/firebaseRest';
 import {
   ConsumedSubscriptionPassRecord,
   createFirestoreRestDeviceStore,
+  deactivateAccountAndDevicesAtomic,
   DeviceTransactionStore
 } from '../cloudflare/shared/deviceAuthService';
-import { createFirestoreRestPaymentStore } from '../cloudflare/shared/paymentRenewalService';
+import { createFirestoreRestPaymentStore, processVerifiedPaymentAtomic } from '../cloudflare/shared/paymentRenewalService';
 import { verifyMpWebhookSignature } from '../cloudflare/shared/mercadopago';
 import {
   createSubscriptionPass,
@@ -59,6 +62,11 @@ import {
   defaultRecordContractAcceptance,
   handleAccountRequest
 } from '../functions/api/account';
+import {
+  bindCommercialAccountToDevice,
+  SUBSCRIPTION_PASS_CONFIG_KEY,
+  syncPersistedDeviceSession
+} from '../src/services/deviceIdentityService';
 
 let passed = 0;
 let total = 0;
@@ -85,62 +93,74 @@ function createMemoryDeviceStore(initialSub?: SuscriptorAdminRecord): DeviceTran
 
   return {
     async runTransaction(fn) {
+      let hasWritten = false;
+      const assertReadBeforeWrite = () => {
+        if (hasWritten) throw new Error('Firestore transaction attempted a read after its first write.');
+      };
       return fn({
         async getDevice(id) {
+          assertReadBeforeWrite();
           const d = devices.get(id);
           return d ? { ...d } : null;
         },
         createDevice(record) {
+          hasWritten = true;
           devices.set(record.deviceId, { ...record });
         },
         updateDevice(id, patch) {
+          hasWritten = true;
           const cur = devices.get(id);
           if (cur) devices.set(id, { ...cur, ...patch });
         },
         async getLink(linkId) {
+          assertReadBeforeWrite();
           const l = links.get(linkId);
           return l ? { ...l } : null;
         },
         createLink(record) {
+          hasWritten = true;
           links.set(record.linkId, { ...record });
         },
         updateLink(linkId, patch) {
+          hasWritten = true;
           const cur = links.get(linkId);
           if (cur) links.set(linkId, { ...cur, ...patch });
         },
         async getAuthorizationByLink(linkId) {
+          assertReadBeforeWrite();
           const a = auths.get(linkId);
           return a ? { ...a } : null;
         },
         createAuthorization(record) {
+          hasWritten = true;
           auths.set(record.authorizationId, { ...record });
         },
         updateAuthorization(authId, patch) {
+          hasWritten = true;
           const cur = auths.get(authId);
           if (cur) auths.set(authId, { ...cur, ...patch });
         },
         async getConsumedSubscriptionPass(passId) {
+          assertReadBeforeWrite();
           const p = consumedPasses.get(passId);
           return p ? { ...p } : null;
         },
         createConsumedSubscriptionPass(record) {
+          hasWritten = true;
           consumedPasses.set(record.passId, { ...record });
         },
         async getSubscriberInTx(uid) {
+          assertReadBeforeWrite();
           const s = subs.get(uid);
           return s ? { ...s } : null;
         },
-        async findSubscribersByEmailInTx(email) {
-          const norm = email.trim().toLowerCase();
-          return Array.from(subs.values())
-            .filter((s) => s.email.trim().toLowerCase() === norm)
-            .map((s) => ({ ...s }));
-        },
         setSubscriberInTx(uid, record, merge) {
+          hasWritten = true;
           const cur = subs.get(uid);
           subs.set(uid, merge && cur ? ({ ...cur, ...record } as SuscriptorAdminRecord) : ({ ...record } as SuscriptorAdminRecord));
         },
         async findDevicesBySubscriptionUidInTx(subscriptionUid) {
+          assertReadBeforeWrite();
           return Array.from(devices.values())
             .filter((d) => d.subscriptionUid === subscriptionUid)
             .map((d) => ({ ...d }));
@@ -154,6 +174,14 @@ function createMemoryDeviceStore(initialSub?: SuscriptorAdminRecord): DeviceTran
     async updateSubscriberStatus(uid, patch) {
       const s = subs.get(uid);
       if (s) subs.set(uid, { ...s, ...patch });
+    },
+    async deleteLegacyAccountEmails(uid) {
+      const s = subs.get(uid);
+      if (s) {
+        const clean = { ...s };
+        delete clean.email;
+        subs.set(uid, clean);
+      }
     },
     async listDevicesBySubscriptionUid(subscriptionUid) {
       return Array.from(devices.values())
@@ -318,6 +346,7 @@ async function main() {
 
     let commitCalls = 0;
     let rollbackCalls = 0;
+    let deleteFieldCalls = 0;
     let lastCommitBody: any = null;
     const mockFirestoreFetch: typeof fetch = async (input, init) => {
       const url = String(input);
@@ -344,17 +373,24 @@ async function main() {
         );
       }
       if (url.endsWith(':runQuery')) {
+        const queryBody = JSON.parse(String(init?.body || '{}'));
+        const collectionId = queryBody?.structuredQuery?.from?.[0]?.collectionId;
+        const isPreferenceQuery = collectionId === 'preferencias_pago';
         return new Response(
           JSON.stringify([
             {
               document: {
-                name: 'projects/proyecto-vel/databases/(default)/documents/pagos_procesados/PAY_1',
-                fields: {
-                  paymentId: { stringValue: 'PAY_1' },
-                  uid: { stringValue: 'USR_TX' },
-                  status: { stringValue: 'approved' },
-                  grantedDays: { integerValue: '30' }
-                }
+                name: isPreferenceQuery
+                  ? 'projects/proyecto-vel/databases/(default)/documents/preferencias_pago/PRF_1'
+                  : 'projects/proyecto-vel/databases/(default)/documents/pagos_procesados/PAY_1',
+                fields: isPreferenceQuery
+                  ? { uid: { stringValue: 'USR_TX' }, email: { stringValue: 'legacy@vel.test' } }
+                  : {
+                      paymentId: { stringValue: 'PAY_1' },
+                      uid: { stringValue: 'USR_TX' },
+                      status: { stringValue: 'approved' },
+                      grantedDays: { integerValue: '30' }
+                    }
               }
             }
           ]),
@@ -371,6 +407,13 @@ async function main() {
       }
       if (url.endsWith(':rollback')) {
         rollbackCalls++;
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      if (
+        url.includes('/documents/suscriptores/USR_TX?currentDocument.exists=true') ||
+        url.includes('/documents/preferencias_pago/PRF_1?currentDocument.exists=true')
+      ) {
+        deleteFieldCalls++;
         return new Response(JSON.stringify({}), { status: 200 });
       }
       return new Response(JSON.stringify({ error: { message: `Not mocked: ${url}` } }), { status: 404 });
@@ -400,6 +443,14 @@ async function main() {
 
     const deviceStore = createFirestoreRestDeviceStore(client);
     assert.ok(deviceStore);
+    await client.deleteDocumentFields('suscriptores/USR_TX', ['email']);
+    assert.equal(deleteFieldCalls, 1, 'Firestore debe poder borrar el campo email existente');
+    await deviceStore.deleteLegacyAccountEmails?.('USR_TX');
+    assert.equal(
+      deleteFieldCalls,
+      3,
+      'La limpieza de cuenta elimina email del suscriptor y de sus preferencias de pago heredadas'
+    );
 
     await assert.rejects(
       () =>
@@ -450,6 +501,18 @@ async function main() {
     assert.equal(conf.status, 200);
     assert.equal(confBody.configured, true);
     assert.equal(confBody.wssUrl, 'wss://server-vel.onrender.com');
+
+    const insecure = await handleRelayConfig({
+      request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
+      env: { VEL_RELAY_WSS_URL: 'ws://server-vel.onrender.com' }
+    });
+    assert.equal((await insecure.json()).configured, false);
+
+    const malformed = await handleRelayConfig({
+      request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
+      env: { VEL_RELAY_WSS_URL: 'wss://user:pass@server-vel.onrender.com' }
+    });
+    assert.equal((await malformed.json()).configured, false);
 
     const badMethod = await handleRelayConfig({
       request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'POST' }),
@@ -557,6 +620,158 @@ async function main() {
     assert.equal(regMov.status, 201);
     assert.equal((await regMov.json()).device.subscriptionUid, 'USR_OWNER_1');
 
+    // Un pase firmado no debe vincular ni consumirse antes de que el webhook acredite el pago.
+    const pendingUid = 'USR_PENDING_PASS_1';
+    const pendingPass = await createSubscriptionPass(pendingUid, now, undefined, undefined, env);
+    const pendingStore = createMemoryDeviceStore({
+      uid: pendingUid,
+      email: 'pending@vel.test',
+      estado: 'pendiente_pago',
+      plan: 'Suscripción mensual VEL',
+      fechaAlta: now.toISOString(),
+      venceEl: null
+    });
+    const pendingKeys = await generateDeviceSpkiAndFingerprint();
+    const pendingReg = await handleRegisterDevice(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/register-device', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deviceId: 'VEL-CORE-998877665544',
+            role: 'CORE',
+            publicKeySpkiBase64: pendingKeys.spkiBase64,
+            signingPublicKeySpkiBase64: pendingKeys.signingSpkiBase64,
+            fingerprint: pendingKeys.fingerprint,
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => pendingStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(pendingReg.status, 201);
+    assert.equal((await pendingReg.json()).device.subscriptionUid, null);
+
+    const pendingBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-CORE-998877665544',
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => pendingStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(pendingBind.status, 403);
+    assert.equal((await pendingBind.json()).code, 'SUBSCRIPTION_NOT_ACTIVE');
+
+    // Tras la acreditación del webhook, el mismo pase pendiente debe poder canjearse.
+    await pendingStore.runTransaction(async (tx) => {
+      const current = await tx.getSubscriberInTx?.(pendingUid);
+      assert.ok(current);
+      tx.setSubscriberInTx?.(pendingUid, {
+        ...current!,
+        estado: 'activo',
+        venceEl: '2026-12-24T12:00:00.000Z'
+      }, true);
+    });
+    const approvedBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-CORE-998877665544',
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => pendingStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(approvedBind.status, 200);
+    assert.equal((await approvedBind.json()).device.subscriptionUid, pendingUid);
+
+    // Un pase canjeado no puede volver a utilizarse en otro intento.
+    const noLedgerStore: DeviceTransactionStore = {
+      ...pendingStore,
+      runTransaction: async (fn: any) =>
+        pendingStore.runTransaction((ctx: any) =>
+          fn({
+            ...ctx,
+            getConsumedSubscriptionPass: undefined,
+            createConsumedSubscriptionPass: undefined
+          })
+        )
+    };
+    const unavailableLedgerBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-CORE-998877665544',
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => noLedgerStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(unavailableLedgerBind.status, 503);
+    assert.equal((await unavailableLedgerBind.json()).code, 'SUBSCRIPTION_PASS_LEDGER_UNAVAILABLE');
+
+    const duplicateBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer pending-device-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-CORE-998877665544',
+            subscriptionPass: pendingPass
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_PENDING_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => pendingStore,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(duplicateBind.status, 403);
+    assert.equal((await duplicateBind.json()).code, 'PASS_ALREADY_USED');
+
     // Emparejamiento atómico con SAS verificado
     const pairRes = await handlePairingConfirm(
       {
@@ -629,6 +844,29 @@ async function main() {
     assert.equal(verRes.status, 200);
     assert.equal((await verRes.json()).valid, true);
 
+    // Un CORE no puede revocar un terminal ajeno indicando un ID arbitrario.
+    const foreignRevRes = await handleRevokeDevice(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/revoke-device', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            coreDeviceId: 'VEL-CORE-AABBCCDDEEFF',
+            targetTerminalId: 'VEL-MOV-999988887777'
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_CORE_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(foreignRevRes.status, 403);
+    assert.equal((await foreignRevRes.json()).code, 'PEER_MISMATCH');
+
     // revoke-device revoca TERMINAL pero preserva CORE
     const revRes = await handleRevokeDevice(
       {
@@ -700,6 +938,33 @@ async function main() {
     );
     assert.equal(deniedAdmin.status, 403);
 
+    const unverifiedAdmin = await handleAdminPricing(
+      { request: new Request('https://proyecto-vel.pages.dev/api/admin-pricing'), env: {} },
+      {
+        verifyToken: async () => ({
+          uid: 'adm-unverified',
+          email: 'admin@vel.com',
+          claims: {
+            email: 'admin@vel.com',
+            email_verified: false,
+            firebase: { sign_in_provider: 'emailLink' },
+            admin: true
+          }
+        })
+      }
+    );
+    assert.equal(unverifiedAdmin.status, 403);
+    assert.equal((await unverifiedAdmin.json()).code, 'EMAIL_NOT_VERIFIED');
+
+    const validAdminClaims = {
+      email: 'admin@vel.com',
+      email_verified: true,
+      firebase: { sign_in_provider: 'emailLink' },
+      admin: true
+    };
+    assert.equal(isNonAnonymousFirebaseToken(validAdminClaims), true);
+    assert.equal(isUserAdmin('admin@vel.com', validAdminClaims), true);
+
     const initAdmin = await handleAdminPricing(
       {
         request: new Request('https://proyecto-vel.pages.dev/api/admin-pricing', {
@@ -710,7 +975,7 @@ async function main() {
         env: {}
       },
       {
-        verifyToken: async () => ({ uid: 'adm1', email: 'admin@vel.com', claims: { admin: true } }),
+        verifyToken: async () => ({ uid: 'adm1', email: 'admin@vel.com', claims: { email: 'admin@vel.com', email_verified: true, firebase: { sign_in_provider: 'emailLink' }, admin: true } }),
         initPricing: async (monto, moneda, adminEmail) => ({
           created: true,
           alreadyInitialized: false,
@@ -718,7 +983,7 @@ async function main() {
         })
       }
     );
-    assert.equal(initAdmin.status, 201);
+    assert.equal(initAdmin.status, 201, JSON.stringify(await initAdmin.clone().json()));
   });
 
   await runCheck('7. /api/create-preference usa /api/payment-webhook en Cloudflare y CORS estricto de Blogger', async () => {
@@ -785,7 +1050,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_MP_1',
           email: 'cliente@vel.test',
-          claims: {}
+          claims: { email: 'cliente@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         getPricing: async () => ({
           monto: 4500,
@@ -818,7 +1083,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_MP_1',
           email: 'cliente@vel.test',
-          claims: {}
+          claims: { email: 'cliente@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         getPricing: async () => ({
           monto: 4500,
@@ -854,6 +1119,15 @@ async function main() {
     const ts = Math.floor(now.getTime() / 1000).toString();
 
     const paymentsMap = new Map<string, PagoProcesadoRecord>();
+    const preferencesMap = new Map<string, any>([
+      ['PREF_1', {
+        preferenceId: 'PREF_1',
+        uid: 'USR_PAY_1',
+        amount: 4500,
+        currencyId: 'ARS',
+        status: 'created'
+      }]
+    ]);
     const subsMap = new Map<string, SuscriptorAdminRecord>([
       [
         'USR_PAY_1',
@@ -876,6 +1150,11 @@ async function main() {
           getSubscriber: async (uid: string) => subsMap.get(uid) || null,
           getSubscriberPayments: async (uid: string) =>
             Array.from(paymentsMap.values()).filter((p) => p.uid === uid),
+          getPreference: async (id: string) => preferencesMap.get(id) || null,
+          markPreferenceStatus: (id: string, status: 'paid' | 'reverted', paymentId: string) => {
+            const pref = preferencesMap.get(id);
+            if (pref) preferencesMap.set(id, { ...pref, status, paymentId });
+          },
           saveProcessedPayment: (rec: PagoProcesadoRecord) => paymentsMap.set(rec.paymentId, { ...rec }),
           updateProcessedPayment: (id: string, patch: any) => {
             const cur = paymentsMap.get(id);
@@ -934,6 +1213,41 @@ async function main() {
     assert.equal(firstBody.grantedDays, 30);
     assert.equal(firstBody.estado, 'activo');
 
+    // Un pago aprobado con referencia externa correcta pero sin preferencia
+    // VEL registrada no puede activar ni renovar la cuenta.
+    const untrackedPayment = await processVerifiedPaymentAtomic(
+      store as any,
+      {
+        id: 'PAY_UNTRACKED',
+        status: 'approved',
+        external_reference: 'USR_PAY_1',
+        transaction_amount: 4500,
+        currency_id: 'ARS',
+        metadata: { circuito: 'checkout_pro', preference_id: 'PREF_NOT_CREATED_BY_VEL' }
+      },
+      { monto: 4500, moneda: 'ARS', periodicidad: 'mensual', actualizadoEl: '2026-11-01T00:00:00.000Z' },
+      now
+    );
+    assert.equal(untrackedPayment.ok, false);
+    assert.equal(paymentsMap.has('PAY_UNTRACKED'), false);
+
+    // Una preferencia ya pagada no puede acreditar un segundo ID de pago.
+    const secondPaymentForSamePreference = await processVerifiedPaymentAtomic(
+      store as any,
+      {
+        id: 'PAY_SECOND_FOR_PREF',
+        status: 'approved',
+        external_reference: 'USR_PAY_1',
+        transaction_amount: 4500,
+        currency_id: 'ARS',
+        metadata: { circuito: 'checkout_pro', preference_id: 'PREF_1' }
+      },
+      { monto: 4500, moneda: 'ARS', periodicidad: 'mensual', actualizadoEl: '2026-11-01T00:00:00.000Z' },
+      now
+    );
+    assert.equal(secondPaymentForSamePreference.ok, false);
+    assert.equal(paymentsMap.has('PAY_SECOND_FOR_PREF'), false);
+
     const dup = await handlePaymentWebhook({ request: makeReq(), env }, deps);
     assert.equal(dup.status, 200);
     const dupBody = await dup.json();
@@ -946,6 +1260,33 @@ async function main() {
     const revBody = await rev.json();
     assert.equal(revBody.reverted, true);
     assert.equal(revBody.estado, 'suspendido');
+
+    // Una notificación de reembolso del mismo paymentId no puede cambiar
+    // otra cuenta alterando external_reference en los datos recibidos.
+    subsMap.set('USR_PAY_ATTACKER', {
+      uid: 'USR_PAY_ATTACKER',
+      estado: 'activo',
+      plan: 'Suscripción mensual VEL',
+      fechaAlta: '2026-11-20T11:00:00.000Z',
+      venceEl: '2027-01-01T00:00:00.000Z',
+      modalidadComercial: 'manual_30d'
+    });
+    deps.fetchPayment = async () => ({
+      success: true,
+      data: {
+        id: payId,
+        status: 'refunded',
+        external_reference: 'USR_PAY_ATTACKER',
+        transaction_amount: 4500,
+        currency_id: 'ARS',
+        metadata: { circuito: 'checkout_pro', preference_id: 'PREF_1' }
+      }
+    });
+    const attackerBefore = { ...subsMap.get('USR_PAY_ATTACKER')! };
+    const crossAccountReversal = await handlePaymentWebhook({ request: makeReq(), env }, deps);
+    assert.equal(crossAccountReversal.status, 422);
+    assert.deepEqual(subsMap.get('USR_PAY_ATTACKER'), attackerBefore);
+    assert.equal(paymentsMap.get(payId)?.uid, 'USR_PAY_1');
   });
 
   await runCheck('9. /api/create-subscription (410), /api/mercadopago-webhook, /api/cancel-subscription, /api/download-package', async () => {
@@ -983,11 +1324,27 @@ async function main() {
     assert.equal(legWh.status, 200);
     assert.equal((await legWh.json()).ignored, true);
 
+    const cancelUnverified = await handleCancelSubscription(
+      { request: new Request('https://proyecto-vel.pages.dev/api/cancel-subscription', { method: 'POST' }), env },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNVERIFIED_CANCEL',
+          email: 'a@b.c',
+          claims: { email: 'a@b.c', email_verified: false, firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getSubscriber: async () => { throw new Error('No debe consultar la ficha sin correo verificado'); }
+      }
+    );
+    assert.equal(cancelUnverified.status, 403);
+    assert.equal((await cancelUnverified.json()).code, 'EMAIL_NOT_VERIFIED');
+
     // cancel-subscription bloquea cuentas manual_30d
     const cancelManual = await handleCancelSubscription(
       { request: new Request('https://proyecto-vel.pages.dev/api/cancel-subscription', { method: 'POST' }), env },
       {
-        verifyToken: async () => ({ authenticated: true, uid: 'USR_1', email: 'a@b.c', claims: {} }),
+        verifyToken: async () => ({ authenticated: true, uid: 'USR_1', email: 'a@b.c', claims: { email: 'a@b.c', email_verified: true, firebase: { sign_in_provider: 'emailLink' } } }),
         hasDbCredentials: () => true,
         getSubscriber: async () => ({
           uid: 'USR_1',
@@ -1002,6 +1359,26 @@ async function main() {
     );
     assert.equal(cancelManual.status, 400);
 
+    const dlUnverified = await handleDownloadPackage(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/download-package', {
+          method: 'GET',
+          headers: { Origin: 'https://proyecto-vel.blogspot.com', Authorization: 'Bearer unverified-token' }
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNVERIFIED_DOWNLOAD',
+          email: 'a@b.c',
+          claims: { email: 'a@b.c', email_verified: false, firebase: { sign_in_provider: 'emailLink' } }
+        })
+      }
+    );
+    assert.equal(dlUnverified.status, 403);
+    assert.equal((await dlUnverified.json()).code, 'EMAIL_NOT_VERIFIED');
+
     // download-package redirige con vel_pass al sitio Cloudflare
     const dlRes = await handleDownloadPackage(
       {
@@ -1012,7 +1389,7 @@ async function main() {
         env
       },
       {
-        verifyToken: async () => ({ authenticated: true, uid: 'USR_ACTIVE', email: 'a@b.c', claims: {} }),
+        verifyToken: async () => ({ authenticated: true, uid: 'USR_ACTIVE', email: 'a@b.c', claims: { email: 'a@b.c', email_verified: true, firebase: { sign_in_provider: 'emailLink' } } }),
         nowProvider: () => new Date('2026-11-24T12:00:00.000Z'),
         getSubscriber: async () => ({
           uid: 'USR_ACTIVE',
@@ -1025,11 +1402,12 @@ async function main() {
       }
     );
     assert.equal(dlRes.status, 302);
+    assert.equal(dlRes.headers.get('referrer-policy'), 'no-referrer');
     const location = dlRes.headers.get('location') || '';
     assert.ok(location.startsWith('https://proyecto-vel.pages.dev/?vel_pass='));
   });
 
-  await runCheck('10. /api/account (Alta, bloqueo anónimo, vinculación con commercialIdToken y Baja con propagación)', async () => {
+  await runCheck('10. /api/account (Alta, bloqueo anónimo, CORE y MÓVIL bajo una cuenta y Baja con propagación)', async () => {
     const store = createMemoryDeviceStore();
     const coreKeys = await generateDeviceSpkiAndFingerprint();
     const now = new Date('2026-11-25T10:00:00.000Z');
@@ -1057,6 +1435,30 @@ async function main() {
     assert.equal(anonDenied.status, 403);
     assert.equal((await anonDenied.json()).code, 'ANONYMOUS_NOT_ALLOWED');
 
+    const unverifiedAlta = await handleAccountRequest(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/account', {
+          method: 'POST',
+          headers: { Origin: 'https://proyecto-vel.blogspot.com', Authorization: 'Bearer unverified-tok', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'register' })
+        }),
+        env: {}
+      },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNVERIFIED',
+          email: 'sin-verificar@vel.test',
+          claims: { email: 'sin-verificar@vel.test', email_verified: false, firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store
+      }
+    );
+    assert.equal(unverifiedAlta.status, 403);
+    assert.equal((await unverifiedAlta.json()).code, 'EMAIL_NOT_VERIFIED');
+    assert.equal(await store.getSubscriber?.('USR_UNVERIFIED'), null);
+
     const altaRes = await handleAccountRequest(
       {
         request: new Request('https://proyecto-vel.pages.dev/api/account', {
@@ -1071,7 +1473,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_UNICO_1',
           email: 'unico@vel.test',
-          claims: { firebase: { sign_in_provider: 'emailLink' } }
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         hasDbCredentials: () => true,
         getDeviceStore: () => store,
@@ -1080,6 +1482,8 @@ async function main() {
     );
     assert.equal(altaRes.status, 201);
     assert.equal(altaRes.headers.get('access-control-allow-origin'), 'https://proyecto-vel.blogspot.com');
+    const registeredSubscriber = await store.getSubscriber?.('USR_UNICO_1');
+    assert.equal(registeredSubscriber?.email, undefined, 'Firestore no debe conservar el correo del titular');
 
     await handleRegisterDevice(
       {
@@ -1123,7 +1527,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_UNICO_1',
           email: 'unico@vel.test',
-          claims: { firebase: { sign_in_provider: 'emailLink' } }
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         hasDbCredentials: () => true,
         getDeviceStore: () => store,
@@ -1132,6 +1536,92 @@ async function main() {
     );
     assert.equal(bindRes.status, 200);
     assert.equal((await bindRes.json()).device.subscriptionUid, 'USR_UNICO_1');
+
+    // El segundo teléfono conserva su propia identidad técnica, pero usa la misma
+    // cuenta comercial. No necesita reutilizar el pase de activación del primer móvil.
+    const terminalKeys = await generateDeviceSpkiAndFingerprint();
+    const terminalRegister = await handleRegisterDevice(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/register-device', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer dev-tok-2', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deviceId: 'VEL-MOV-112233445566',
+            role: 'TERMINAL',
+            publicKeySpkiBase64: terminalKeys.spkiBase64,
+            signingPublicKeySpkiBase64: terminalKeys.signingSpkiBase64,
+            fingerprint: terminalKeys.fingerprint
+          })
+        }),
+        env: {}
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'ANON_DEV_2', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(terminalRegister.status, 201);
+
+    const terminalBind = await handleDeviceSession(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/device-session', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer dev-tok-2', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'bind_subscription',
+            deviceId: 'VEL-MOV-112233445566',
+            commercialIdToken: 'commercial-email-tok'
+          })
+        }),
+        env: {}
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'ANON_DEV_2', email: '', claims: {} }),
+        verifyCommercialToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNICO_1',
+          email: 'unico@vel.test',
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(terminalBind.status, 200);
+    const terminalBindBody = await terminalBind.json();
+    assert.equal(terminalBindBody.device.deviceId, 'VEL-MOV-112233445566');
+    assert.equal(terminalBindBody.device.subscriptionUid, 'USR_UNICO_1');
+
+    const accountDevicesRes = await handleAccountRequest(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/account', {
+          method: 'GET',
+          headers: { Origin: 'https://proyecto-vel.blogspot.com', Authorization: 'Bearer email-tok' }
+        }),
+        env: {}
+      },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNICO_1',
+          email: 'unico@vel.test',
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(accountDevicesRes.status, 200);
+    const accountDevicesBody = await accountDevicesRes.json();
+    assert.equal(accountDevicesBody.devices.length, 2);
+    assert.deepEqual(
+      accountDevicesBody.devices.map((device: any) => device.deviceId).sort(),
+      ['VEL-CORE-AABBCCDDEEFF', 'VEL-MOV-112233445566']
+    );
 
     const bajaRes = await handleAccountRequest(
       {
@@ -1147,7 +1637,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_UNICO_1',
           email: 'unico@vel.test',
-          claims: { firebase: { sign_in_provider: 'emailLink' } }
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         hasDbCredentials: () => true,
         getDeviceStore: () => store,
@@ -1158,7 +1648,7 @@ async function main() {
     assert.equal(bajaRes.status, 200);
     const bajaBody = await bajaRes.json();
     assert.equal(bajaBody.accountDeactivated, true);
-    assert.deepEqual(bajaBody.revokedDeviceIds, ['VEL-CORE-AABBCCDDEEFF']);
+    assert.deepEqual(bajaBody.revokedDeviceIds.sort(), ['VEL-CORE-AABBCCDDEEFF', 'VEL-MOV-112233445566']);
     assert.equal(bajaBody.authAccountDeleted, true);
   });
 
@@ -1271,7 +1761,7 @@ async function main() {
         authenticated: true as const,
         uid: 'USR_CONTRATO_12',
         email: 'contrato@vel.test',
-        claims: { firebase: { sign_in_provider: 'emailLink' } }
+        claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
       });
 
       // 1. Usuario sin aceptación no pasa contrato ni create-preference
@@ -1507,6 +1997,192 @@ async function main() {
       globalThis.fetch = originalFetch;
       clearOAuthTokenCacheForTests();
     }
+  });
+
+  await runCheck('12. syncPersistedDeviceSession elimina el pase local cuando el servidor ya confirma la vinculación', async () => {
+    const config = new Map<string, string>([[SUBSCRIPTION_PASS_CONFIG_KEY, 'pase-consumido-respuesta-perdida']]);
+    let identity: any = {
+      deviceId: 'VEL-CORE-SYNC-1234567890',
+      role: 'CORE',
+      fingerprint: 'AA:BB',
+      publicKeySpkiBase64: 'public-key',
+      signingPublicKeySpkiBase64: 'signing-key',
+      firebaseAuthUid: 'AUTH_SYNC',
+      registrationStatus: 'registered',
+      activeLinkId: null,
+      pairedPeerDeviceId: null,
+      pairedPeerPublicKeySpkiBase64: null,
+      subscriptionUid: null,
+      lastServerError: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z'
+    };
+    const storage: any = {
+      getIdentity: async () => identity,
+      saveIdentity: async (next: any) => { identity = next; },
+      getConfig: async (key: string) => config.get(key) ?? null,
+      deleteConfig: async (key: string) => { config.delete(key); }
+    };
+    const fetchFn = (async () => new Response(JSON.stringify({
+      success: true,
+      device: {
+        deviceId: identity.deviceId,
+        role: 'CORE',
+        status: 'registered',
+        activeLinkId: null,
+        pairedPeerDeviceId: null,
+        subscriptionUid: 'USR_SYNC_CONFIRMED'
+      },
+      subscriptionStatus: {
+        linked: true,
+        active: true,
+        estado: 'activo',
+        venceEl: '2027-01-01T00:00:00.000Z',
+        verification: 'verified',
+        reason: 'Suscripción mensual vigente.'
+      }
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+
+    const result = await syncPersistedDeviceSession({
+      storage,
+      getFreshToken: async () => 'technical-device-token',
+      fetchFn
+    });
+    assert.equal(result?.synced, true);
+    assert.equal(result?.identity.subscriptionUid, 'USR_SYNC_CONFIRMED');
+    assert.equal(config.has(SUBSCRIPTION_PASS_CONFIG_KEY), false);
+  });
+
+  await runCheck('13. bindCommercialAccountToDevice elimina cualquier pase pendiente tras confirmar la cuenta', async () => {
+    const config = new Map<string, string>([[SUBSCRIPTION_PASS_CONFIG_KEY, 'pase-obsoleto']]);
+    let identity: any = {
+      deviceId: 'VEL-CORE-COMMERCIAL-123456',
+      role: 'CORE',
+      fingerprint: 'AA:CC',
+      publicKeySpkiBase64: 'public-key',
+      signingPublicKeySpkiBase64: 'signing-key',
+      firebaseAuthUid: 'AUTH_COMMERCIAL',
+      registrationStatus: 'registered',
+      activeLinkId: null,
+      pairedPeerDeviceId: null,
+      pairedPeerPublicKeySpkiBase64: null,
+      subscriptionUid: null,
+      lastServerError: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z'
+    };
+    const storage: any = {
+      getIdentity: async () => identity,
+      saveIdentity: async (next: any) => { identity = next; },
+      getConfig: async (key: string) => config.get(key) ?? null,
+      deleteConfig: async (key: string) => { config.delete(key); }
+    };
+    const fetchFn = (async () => new Response(JSON.stringify({
+      success: true,
+      device: { subscriptionUid: 'USR_COMMERCIAL_CONFIRMED' },
+      subscriptionStatus: { linked: true, active: true, verification: 'verified' }
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+
+    const result = await bindCommercialAccountToDevice('verified-commercial-token', {
+      storage,
+      getFreshToken: async () => 'technical-device-token',
+      fetchFn
+    });
+    assert.equal(result.success, true);
+    assert.equal(result.identity?.subscriptionUid, 'USR_COMMERCIAL_CONFIRMED');
+    assert.equal(config.has(SUBSCRIPTION_PASS_CONFIG_KEY), false);
+  });
+
+  await runCheck('14. deactivateAccountAndDevicesAtomic completa todas las lecturas Firestore antes de revocar', async () => {
+    const subscriptionUid = 'USR_DEACTIVATION_TX_TEST';
+    const store = createMemoryDeviceStore({
+      uid: subscriptionUid,
+      estado: 'activo',
+      plan: 'mensual',
+      fechaAlta: '2026-12-01T00:00:00.000Z',
+      venceEl: '2027-01-01T00:00:00.000Z',
+      modalidadComercial: 'manual_30d',
+      altaCompletadaEl: '2026-12-01T00:00:00.000Z',
+      ultimaActualizacion: '2026-12-01T00:00:00.000Z'
+    } as SuscriptorAdminRecord);
+
+    const core = {
+      deviceId: 'VEL-CORE-DEACTIVATE1',
+      role: 'CORE',
+      authUid: 'AUTH_DEACTIVATION',
+      publicKeySpkiBase64: 'core-public-key',
+      signingPublicKeySpkiBase64: 'core-signing-key',
+      fingerprint: 'AA:BB',
+      status: 'paired',
+      activeLinkId: 'LINK_DEACTIVATION_TX',
+      pairedPeerDeviceId: 'VEL-MOV-DEACTIVATE1',
+      subscriptionUid,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastSeenAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      revokedAt: null,
+      revokedReason: null
+    } as DeviceRecord;
+    const terminal = {
+      ...core,
+      deviceId: 'VEL-MOV-DEACTIVATE1',
+      role: 'TERMINAL',
+      authUid: 'AUTH_TERMINAL_DEACTIVATION',
+      activeLinkId: 'LINK_DEACTIVATION_TX',
+      pairedPeerDeviceId: core.deviceId
+    } as DeviceRecord;
+    const link = {
+      linkId: 'LINK_DEACTIVATION_TX',
+      coreDeviceId: core.deviceId,
+      terminalDeviceId: terminal.deviceId,
+      coreAuthUid: core.authUid,
+      terminalAuthUid: terminal.authUid,
+      coreFingerprint: core.fingerprint,
+      terminalFingerprint: terminal.fingerprint,
+      corePublicKeySpkiBase64: core.publicKeySpkiBase64,
+      terminalPublicKeySpkiBase64: terminal.publicKeySpkiBase64,
+      subscriptionUid,
+      status: 'active',
+      sasVerified: true,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      activatedAt: '2026-12-01T00:00:00.000Z',
+      revokedAt: null,
+      revokedByDeviceId: null,
+      revocationReason: null
+    } as DeviceLinkRecord;
+    const authorization = {
+      authorizationId: link.linkId,
+      linkId: link.linkId,
+      coreDeviceId: core.deviceId,
+      terminalDeviceId: terminal.deviceId,
+      coreAuthUid: core.authUid,
+      terminalAuthUid: terminal.authUid,
+      subscriptionUid,
+      status: 'active',
+      permissions: ['RELAY_CONNECT'],
+      grantedAt: '2026-12-01T00:00:00.000Z',
+      revokedAt: null,
+      revokedByDeviceId: null,
+      lastActivityAt: '2026-12-01T00:00:00.000Z'
+    } as AuthorizationRecord;
+
+    await store.runTransaction(async (ctx) => {
+      ctx.createDevice(core);
+      ctx.createDevice(terminal);
+      ctx.createLink?.(link);
+      ctx.createAuthorization?.(authorization);
+    });
+
+    const outcome = await deactivateAccountAndDevicesAtomic(
+      store,
+      subscriptionUid,
+      'test_account_deactivation',
+      new Date('2026-12-07T12:00:00.000Z')
+    );
+    assert.equal(outcome.ok, true);
+    assert.deepEqual(new Set(outcome.revokedDeviceIds), new Set([core.deviceId, terminal.deviceId]));
+    assert.deepEqual(outcome.revokedLinkIds, [link.linkId]);
+    assert.equal(outcome.subscriber?.estado, 'cancelado');
   });
 
   console.log(`\n====================================================`);

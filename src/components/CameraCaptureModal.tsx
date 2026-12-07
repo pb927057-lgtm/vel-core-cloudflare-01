@@ -802,7 +802,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       if (!result || result.saved !== true) {
         setSaveError(
           result?.error ||
-            'No se pudo guardar la captura en VEL. Podés volver a intentarlo sin perderla.'
+            'No se pudo enviar la captura a VEL CORE. Podés volver a intentarlo mientras esta pantalla siga abierta.'
         );
         return;
       }
@@ -815,7 +815,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       if (!isMountedRef.current) return;
       setSaveError(
         err?.message ||
-          'Ocurrió un error al guardar la captura en VEL. Podés volver a intentarlo.'
+          'Ocurrió un error al enviar la captura a VEL CORE. Podés volver a intentarlo mientras esta pantalla siga abierta.'
       );
     } finally {
       if (isMountedRef.current) {
@@ -848,7 +848,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
             <div className="min-w-0">
               <h3 className="text-sm font-extrabold text-white truncate">Cámara VEL</h3>
               <p className="text-[11px] text-[#94A3B8] truncate">
-                Guardado privado en VEL (sin galería ni DCIM)
+                Captura temporal en memoria; se enviará a CORE sin guardarse en MÓVIL, galería ni DCIM
               </p>
             </div>
           </div>
@@ -915,7 +915,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
                 <div className="p-3 rounded-2xl bg-[#EF4444]/15 border border-[#EF4444]/45 flex items-start gap-2.5 text-xs text-[#FECACA]">
                   <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" />
                   <div className="space-y-0.5">
-                    <p className="font-bold text-white">No se pudo guardar en VEL</p>
+                    <p className="font-bold text-white">No se pudo enviar al CORE</p>
                     <p>{saveError}</p>
                   </div>
                 </div>
@@ -941,10 +941,10 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
                   <Check className="w-4 h-4" />
                   <span>
                     {isSaving
-                      ? 'Guardando...'
+                      ? 'Enviando...'
                       : saveError
-                      ? 'Reintentar guardado'
-                      : 'Guardar y enviar'}
+                      ? 'Reintentar envío'
+                      : 'Enviar al CORE'}
                   </span>
                 </button>
               </div>
@@ -1095,7 +1095,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               {isRecording && sizeBudget.shouldWarn && (
                 <div className="px-3 py-2 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/45 text-[11px] text-[#FDE68A]">
                   Cerca del límite seguro ({sizeBudget.percentOfSafeLimit}%). Al llegar a 92 MB la
-                  grabación se detendrá automáticamente para guardarse en VEL.
+                  grabación se detendrá automáticamente para enviarse a VEL CORE.
                 </div>
               )}
 
@@ -1134,8 +1134,8 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
                 <p className="text-[11px] text-[#94A3B8] text-center">
                   {mode === 'photo'
-                    ? 'La foto se guarda directo en IndexedDB sin pasar por tu galería.'
-                    : 'Límite seguro de 92 MB por vídeo. Se guarda directo en VEL.'}
+                    ? 'La foto permanece en memoria hasta enviarse a CORE; no se guarda en MÓVIL ni en tu galería.'
+                    : 'Límite seguro de 92 MB por vídeo. El vídeo permanece en memoria hasta enviarse a CORE.'}
                 </p>
               </div>
             </>

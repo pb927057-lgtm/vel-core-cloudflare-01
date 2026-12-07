@@ -986,6 +986,30 @@ export class FirestoreRestClient {
     }
   }
 
+  async deleteDocumentFields(relativePath: string, fieldPaths: string[]): Promise<void> {
+    const clean = this.normalizeRelativePath(relativePath);
+    const uniqueFields = Array.from(
+      new Set(fieldPaths.map((field) => String(field || '').trim()).filter(Boolean))
+    );
+    if (uniqueFields.length === 0) return;
+
+    const params = new URLSearchParams();
+    params.set('currentDocument.exists', 'true');
+    for (const field of uniqueFields) {
+      params.append('updateMask.fieldPaths', escapeFieldPath(field));
+    }
+
+    const url = `${this.documentsBaseUrl}/${clean}?${params.toString()}`;
+    const { status, data } = await this.requestJson(url, {
+      method: 'PATCH',
+      body: JSON.stringify({ fields: {} })
+    });
+
+    if (status < 200 || status >= 300) {
+      throw new Error(data?.error?.message || `Error Firestore DELETE FIELDS ${clean} (HTTP ${status})`);
+    }
+  }
+
   async addDocument(collectionRelativePath: string, docData: Record<string, any>): Promise<string> {
     const clean = this.normalizeRelativePath(collectionRelativePath);
     const url = `${this.documentsBaseUrl}/${clean}`;
@@ -1168,8 +1192,11 @@ export function createFirestoreRestClient(
 export function isNonAnonymousFirebaseToken(claims?: Record<string, any> | null): boolean {
   if (!claims || typeof claims !== 'object') return false;
   const provider = claims?.firebase?.sign_in_provider;
-  if (provider === 'anonymous') return false;
-  return true;
+  if (typeof provider !== 'string' || !provider.trim() || provider === 'anonymous') return false;
+  // Cuenta comercial: solo se admite una identidad cuyo correo haya sido
+  // verificado por Firebase Authentication (por ejemplo, Email Link).
+  const email = typeof claims.email === 'string' ? claims.email.trim() : '';
+  return claims.email_verified === true && email.includes('@') && email.indexOf('@') > 0 && email.lastIndexOf('.') > email.indexOf('@') + 1;
 }
 
 export async function deleteFirebaseAuthUser(

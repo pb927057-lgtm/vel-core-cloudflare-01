@@ -81,7 +81,8 @@ export interface AuthorizationRecord {
 
 export interface SuscriptorAdminRecord {
   uid: string;
-  email: string;
+  /** Legacy field: read only for migration; VEL no longer writes account email to Firestore. */
+  email?: string;
   estado: SubscriberStatus;
   plan: string | null;
   fechaAlta: any;
@@ -141,7 +142,8 @@ export interface PagoProcesadoRecord {
 export interface PreferenciaPagoRecord {
   preferenceId: string;
   uid: string;
-  email: string;
+  /** Legacy field: read only for migration; new payment preferences omit payer email. */
+  email?: string;
   amount: number;
   currencyId: string;
   isHistoricalPrice: boolean;

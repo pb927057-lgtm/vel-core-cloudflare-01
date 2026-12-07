@@ -234,9 +234,10 @@ export async function handlePaymentWebhook(
     const getPricingFn = deps.getPricing || (() => getCurrentPricing(env));
     const expectedPricing = await getPricingFn(env);
 
+    const firestoreClient = deps.getPaymentStore ? null : createFirestoreRestClient(env);
     const store = deps.getPaymentStore
       ? deps.getPaymentStore(env)
-      : createFirestoreRestPaymentStore(createFirestoreRestClient(env));
+      : createFirestoreRestPaymentStore(firestoreClient!);
 
     const outcome = await processVerifiedPaymentAtomic(
       store,
@@ -253,6 +254,33 @@ export async function handlePaymentWebhook(
         grantedDays: 0,
         reason: outcome.reason
       });
+    }
+
+    if (firestoreClient && outcome.uid) {
+      try {
+        const cleanupTasks = [
+          firestoreClient.deleteDocumentFields(`suscriptores/${outcome.uid}`, ['email'])
+        ];
+        if (outcome.preferenceId) {
+          cleanupTasks.push(
+            firestoreClient.deleteDocumentFields(
+              `preferencias_pago/${outcome.preferenceId}`,
+              ['email']
+            )
+          );
+        }
+        await Promise.all(cleanupTasks);
+      } catch (cleanupError: any) {
+        return jsonResponse(503, {
+          received: true,
+          processed: false,
+          retryable: true,
+          grantedDays: 0,
+          error:
+            cleanupError?.message ||
+            'No se pudo completar la limpieza de datos personales de la cuenta. Mercado Pago podrá reintentar la notificación.'
+        });
+      }
     }
 
     return jsonResponse(200, {

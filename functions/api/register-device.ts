@@ -166,8 +166,14 @@ export async function handleRegisterDevice(
       if (!isStrictNonAnonymousCommercialClaims(commercialCheck.claims)) {
         return jsonResponse(403, {
           success: false,
-          code: 'ANONYMOUS_NOT_ALLOWED',
-          error: 'Para vincular una cuenta VEL debes iniciar sesión con tu correo electrónico.'
+          code:
+            commercialCheck.claims?.firebase?.sign_in_provider && commercialCheck.claims.firebase.sign_in_provider !== 'anonymous'
+              ? 'EMAIL_NOT_VERIFIED'
+              : 'ANONYMOUS_NOT_ALLOWED',
+          error:
+            commercialCheck.claims?.firebase?.sign_in_provider && commercialCheck.claims.firebase.sign_in_provider !== 'anonymous'
+              ? 'Debes verificar tu correo electrónico antes de vincular la cuenta VEL.'
+              : 'Para vincular una cuenta VEL debes iniciar sesión con tu correo electrónico.'
         });
       }
       verifiedSubscriptionUid = commercialCheck.uid;

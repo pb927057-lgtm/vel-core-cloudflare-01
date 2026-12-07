@@ -308,7 +308,7 @@ async function runTests() {
         authenticated: true as const,
         uid,
         email: `${uid}@vel.test`,
-        claims: { uid, email: `${uid}@vel.test`, firebase: { sign_in_provider: 'emailLink' } }
+        claims: { uid, email: `${uid}@vel.test`, email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
       };
     }
     return {
@@ -1143,13 +1143,17 @@ async function runTests() {
     mov1Client.notifyNetworkOffline();
     await waitFor(() => mov1Client.getState() === 'DISCONNECTED', 2000, 'MÓVIL 1 offline');
 
-    await mov1Manager.addNote('Nota offline controlada', 'Debe quedarse local hasta Reintentar');
-    const offlineItem = mov1Manager.getSnapshot().items[0];
+    let offlineNoteRejected = false;
+    try {
+      await mov1Manager.addNote('Nota offline controlada', 'No debe persistir sin CORE conectado');
+    } catch {
+      offlineNoteRejected = true;
+    }
     check(
-      Boolean(offlineItem) &&
-        offlineItem.syncStatus === 'pending' &&
+      offlineNoteRejected &&
+        mov1Manager.getSnapshot().items.length === 0 &&
         coreManager.getSnapshot().items.length === 0,
-      'Elemento creado sin conexión se guarda localmente como pending sin enviarse'
+      'Sin CORE conectado, MÓVIL rechaza la nota y no conserva contenido pendiente'
     );
 
     movOnline = true;
@@ -1160,23 +1164,22 @@ async function runTests() {
       'MÓVIL 1 reconectado con CORE'
     );
     await new Promise((r) => setTimeout(r, 250));
-    const afterReconnectItem = mov1Manager.getSnapshot().items[0];
     check(
-      afterReconnectItem.syncStatus === 'pending' && coreManager.getSnapshot().items.length === 0,
-      'Al recuperar conexión NO existe auto-envío ni cola automática oculta'
+      mov1Manager.getSnapshot().items.length === 0 && coreManager.getSnapshot().items.length === 0,
+      'Al recuperar conexión no existe auto-envío ni cola automática oculta'
     );
 
-    await mov1Manager.retryItem(offlineItem.id);
+    await mov1Manager.addNote('Nota tras reconexión', 'Envío realizado con CORE conectado');
     await waitFor(
       () =>
         coreManager.getSnapshot().items.length === 1 &&
-        mov1Manager.getSnapshot().items[0].syncStatus === 'synced',
+        mov1Manager.getSnapshot().items.length === 0,
       4000,
-      'Reintento manual confirmado en CORE'
+      'Nota confirmada en CORE y eliminada de MÓVIL'
     );
     check(
-      mov1Manager.getSnapshot().items[0].syncStatus === 'synced',
-      'Solo la acción explícita Reintentar envía y marca synced tras item_ack confirmado'
+      mov1Manager.getSnapshot().items.length === 0,
+      'Tras el ACK confirmado, MÓVIL no conserva la copia del contenido'
     );
 
     // ==================================================================

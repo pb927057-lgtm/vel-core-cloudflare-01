@@ -4,7 +4,7 @@ service cloud.firestore {
 
     // =========================================================================
     // 1. IDENTIDAD TÉCNICA, VINCULACIONES Y AUTORIZACIONES (CORE ↔ MÓVIL)
-    // Todas las escrituras sensibles se ejecutan exclusivamente en Netlify
+    // Todas las escrituras sensibles se ejecutan exclusivamente en Cloudflare
     // Functions mediante Firebase Admin SDK. El cliente no puede crear, alterar
     // ni borrar autorizaciones o dispositivos ajenos.
     // =========================================================================
@@ -44,26 +44,23 @@ service cloud.firestore {
       // Impedir que un usuario liste o consulte documentos de otros suscriptores
       allow list: if false;
 
-      // 2. Creación inicial: Solo el usuario autenticado (no anónimo) puede crear su ficha comercial si:
-      // - El UID del documento coincide con su auth.uid
-      // - El email coincide con el email de su token
-      // - El estado inicial es estrictamente "pendiente_pago"
-      // - El plan y fecha de vencimiento son inicialmente null
-      // - No se admiten campos adicionales no autorizados (exactamente los 6 campos definidos)
+      // 2. Creación inicial: solo el titular autenticado puede crear su ficha mínima.
+      // El correo permanece en Firebase Authentication y nunca se copia a Firestore.
+      // La ficha inicial admite exactamente cinco campos y no puede activar una suscripción.
       allow create: if request.auth != null
                     && request.auth.token.firebase.sign_in_provider != 'anonymous'
+                    && request.auth.token.email_verified == true
                     && request.auth.uid == uid
-                    && request.resource.data.keys().hasOnly(['uid', 'email', 'estado', 'plan', 'fechaAlta', 'venceEl'])
-                    && request.resource.data.keys().hasAll(['uid', 'email', 'estado', 'plan', 'fechaAlta', 'venceEl'])
+                    && request.resource.data.keys().hasOnly(['uid', 'estado', 'plan', 'fechaAlta', 'venceEl'])
+                    && request.resource.data.keys().hasAll(['uid', 'estado', 'plan', 'fechaAlta', 'venceEl'])
                     && request.resource.data.uid == request.auth.uid
-                    && request.resource.data.email == request.auth.token.email
                     && request.resource.data.estado == 'pendiente_pago'
                     && request.resource.data.plan == null
                     && request.resource.data.venceEl == null
                     && request.resource.data.fechaAlta == request.time;
 
       // 3. Modificación y eliminación: Prohibidas desde el cliente.
-      // Quedan reservadas exclusivamente para procesos de backend confiable (Netlify Admin SDK).
+      // Quedan reservadas exclusivamente para procesos de backend confiable (Cloudflare Admin SDK).
       allow update, delete: if false;
 
       // 4. Subcolección inmutable de historial: suscriptores/{uid}/historial_contratos/{versionId}
@@ -72,6 +69,7 @@ service cloud.firestore {
         allow list: if request.auth != null && request.auth.uid == uid;
         allow create: if request.auth != null
                       && request.auth.token.firebase.sign_in_provider != 'anonymous'
+                      && request.auth.token.email_verified == true
                       && request.auth.uid == uid
                       && versionId == '1.2'
                       && request.resource.data.keys().hasOnly(['uid', 'versionContrato', 'urlContrato', 'aceptado', 'fechaAceptacion'])
@@ -92,6 +90,7 @@ service cloud.firestore {
       allow list: if false;
       allow create: if request.auth != null
                     && request.auth.token.firebase.sign_in_provider != 'anonymous'
+                    && request.auth.token.email_verified == true
                     && request.auth.uid == uid
                     && request.resource.data.keys().hasOnly(['uid', 'versionContrato', 'urlContrato', 'aceptado', 'fechaAceptacion'])
                     && request.resource.data.keys().hasAll(['uid', 'versionContrato', 'urlContrato', 'aceptado', 'fechaAceptacion'])

@@ -243,7 +243,7 @@ function makeVerifyTokenFn() {
         authenticated: true as const,
         uid,
         email: `${uid}@vel.test`,
-        claims: { firebase: { sign_in_provider: 'emailLink' } }
+        claims: { email: `${uid}@vel.test`, email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
       };
     }
     if (!raw.startsWith('valid-token-')) {
@@ -329,6 +329,7 @@ async function createSignedMockFirebaseJwt(
     iat: nowSec - 60,
     exp: nowSec + 3600,
     email: 'titular@vel.test',
+    email_verified: true,
     firebase: { sign_in_provider: 'emailLink' },
     ...payloadOverrides
   };
@@ -943,9 +944,9 @@ async function runTests() {
     await waitFor(
       () =>
         coreManager!.getSnapshot().items.length === 1 &&
-        movManager!.getSnapshot().items[0].syncStatus === 'synced',
+        movManager!.getSnapshot().items.length === 0,
       4000,
-      'Primera nota sincronizada con suscripción activa'
+      'Primera nota confirmada en CORE y eliminada de MÓVIL'
     );
 
     // Simular fallo de lectura en Firestore (fail-closed)
@@ -963,7 +964,12 @@ async function runTests() {
     );
     const sessionWhileUnavailJson = await sessionWhileUnavail.json();
 
-    await movManager.addNote('Durante fallo Firestore', 'No debe enviarse si Firestore no confirma');
+    let firestoreFailureRejected = false;
+    try {
+      await movManager.addNote('Durante fallo Firestore', 'No debe enviarse si Firestore no confirma');
+    } catch {
+      firestoreFailureRejected = true;
+    }
     await waitFor(
       () => movClient!.getSnapshot().subscriptionStatus?.verification === 'unavailable',
       3000,
@@ -977,9 +983,11 @@ async function runTests() {
         unavailableCheck.code === 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE' &&
         sessionWhileUnavailJson.subscriptionStatus?.verification === 'unavailable' &&
         coreManager.getSnapshot().items.length === 1 &&
+        movManager.getSnapshot().items.every((i) => i.title !== 'Durante fallo Firestore') &&
+        (firestoreFailureRejected || movManager.getSnapshot().items.length === 0) &&
         dbMemory.devices.get(coreIdentity.deviceId)?.status === 'paired' &&
         dbMemory.devices.get(movIdentity.deviceId)?.status === 'paired',
-      'Fallo de verificación Firestore (503 fail-closed) bloquea envío pero NO revoca ni desvincula dispositivos'
+      'Fallo de verificación Firestore (503 fail-closed) bloquea el envío, no deja contenido en MÓVIL y NO revoca los dispositivos'
     );
     dbMemory.setFailSubscriberLookup(false);
 
@@ -1024,7 +1032,11 @@ async function runTests() {
     });
 
     // MÓVIL intenta enviar sin haber reconectado el socket: el servidor debe rechazar en caliente sin usar caché
-    await movManager.addNote('En vivo tras vencer', 'No debe llegar a CORE ni revocar el teléfono');
+    try {
+      await movManager.addNote('En vivo tras vencer', 'No debe llegar a CORE ni revocar el teléfono');
+    } catch {
+      // El cliente ya conoce el vencimiento y rechaza antes de guardar el contenido.
+    }
     await waitFor(
       () =>
         movClient!.getSnapshot().subscriptionStatus?.active === false &&
@@ -1039,30 +1051,32 @@ async function runTests() {
       .items.find((i) => i.title === 'En vivo tras vencer');
     assert(
       coreManager.getSnapshot().items.length === 1 &&
-        Boolean(itemInMovAfterExpire) &&
+        !itemInMovAfterExpire &&
         !sawRevocationNotice &&
         coreClient.getState() === 'LINKED' &&
         movClient.getState() === 'LINKED' &&
         dbMemory.devices.get(coreIdentity.deviceId)?.status === 'paired' &&
         dbMemory.devices.get(movIdentity.deviceId)?.status === 'paired',
-      'Vencimiento en vivo bloquea transmisión al instante sin caché, sin revocar ni cerrar WS con 4003'
+      'Vencimiento en vivo bloquea transmisión y evita conservar contenido en MÓVIL, sin revocar ni cerrar WS'
     );
 
     // ------------------------------------------------------------------
-    // 9. Sin cola persistente ni reenvío automático; reintento manual tras renovar
+    // 9. Sin cola persistente ni reenvío automático; nueva captura tras renovar
     // ------------------------------------------------------------------
-    console.log('\n--- 9. Sin auto-envío al recuperar suscripción; reintento exclusivamente manual ---');
-    // Preparar nota pendiente limpia cuando MÓVIL ya conoce que está vencido
-    await movManager.addNote('Pendiente manual tras renovar', 'Solo se envía con retryItem()');
-    const manualPending = movManager
-      .getSnapshot()
-      .items.find((i) => i.title === 'Pendiente manual tras renovar')!;
+    console.log('\n--- 9. Sin cola persistente; nueva captura tras renovar la suscripción ---');
+    let expiredNoteRejected = false;
+    try {
+      await movManager.addNote('Pendiente manual tras renovar', 'No debe persistir mientras la suscripción esté vencida');
+    } catch {
+      expiredNoteRejected = true;
+    }
     assert(
-      manualPending.syncStatus === 'pending' && coreManager.getSnapshot().items.length === 1,
-      'Con suscripción vencida, la nueva nota queda guardada localmente como pending'
+      expiredNoteRejected &&
+        movManager.getSnapshot().items.length === 0 &&
+        coreManager.getSnapshot().items.length === 1,
+      'Con suscripción vencida, MÓVIL rechaza la nota sin crear una cola local'
     );
 
-    // Renovar suscripción y reconectar
     dbMemory.subscribers.set(subUidA, activeSubscriber(subUidA));
     coreClient.forceReconnect();
     movClient.forceReconnect();
@@ -1076,26 +1090,22 @@ async function runTests() {
       'Reconexión tras renovar suscripción'
     );
 
-    // Esperar para comprobar que NO hay auto-envío diferido
     await new Promise((r) => setTimeout(r, 300));
-    const afterReconnectItem = movManager
-      .getSnapshot()
-      .items.find((i) => i.id === manualPending.id)!;
     assert(
-      afterReconnectItem.syncStatus === 'pending' &&
-        !coreManager.getSnapshot().items.some((i) => i.id === manualPending.id),
-      'Al renovar y reconectar NO existe cola persistente ni auto-envío automático'
+      movManager.getSnapshot().items.length === 0 &&
+        !coreManager.getSnapshot().items.some((i) => i.title === 'Pendiente manual tras renovar'),
+      'Al renovar y reconectar no existe contenido anterior que se envíe automáticamente'
     );
 
-    await movManager.retryItem(manualPending.id);
+    await movManager.addNote('Nota tras renovar', 'Nueva captura enviada con suscripción activa');
     await waitFor(
       () =>
-        coreManager!.getSnapshot().items.some((i) => i.id === manualPending.id) &&
-        movManager!.getSnapshot().items.find((i) => i.id === manualPending.id)?.syncStatus === 'synced',
+        coreManager!.getSnapshot().items.some((i) => i.title === 'Nota tras renovar') &&
+        movManager!.getSnapshot().items.length === 0,
       4000,
-      'Envío explícito manual completado con retryItem()'
+      'Nueva nota confirmada en CORE tras renovar'
     );
-    assert(true, 'Reintento manual retryItem() inicia operación nueva y confirma entrega en CORE');
+    assert(true, 'Tras renovar, el usuario vuelve a capturar y CORE conserva la nota sin copia en MÓVIL');
 
     // ------------------------------------------------------------------
     // 10. Revocación explícita del titular conserva copias locales en CORE

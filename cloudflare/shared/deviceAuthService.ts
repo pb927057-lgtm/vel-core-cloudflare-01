@@ -1,6 +1,6 @@
 import type { SubscriptionRuntimeStatus } from '../../src/contracts/velContracts';
 import type { FirestoreRestClient } from './firebaseRest';
-import { verifyPairSubscriptionAccess } from './subscriptionAccess';
+import { evaluateSubscriberAccess, verifyPairSubscriptionAccess } from './subscriptionAccess';
 import {
   OFFICIAL_CONTRACT_URL,
   OFFICIAL_CONTRACT_VERSION,
@@ -78,7 +78,6 @@ export interface DeviceTransactionContext {
   getConsumedSubscriptionPass?: (passId: string) => Promise<ConsumedSubscriptionPassRecord | null>;
   createConsumedSubscriptionPass?: (record: ConsumedSubscriptionPassRecord) => void;
   getSubscriberInTx?: (uid: string) => Promise<SuscriptorAdminRecord | null>;
-  findSubscribersByEmailInTx?: (normalizedEmail: string) => Promise<SuscriptorAdminRecord[]>;
   setSubscriberInTx?: (uid: string, record: Partial<SuscriptorAdminRecord>, merge?: boolean) => void;
   findDevicesBySubscriptionUidInTx?: (subscriptionUid: string) => Promise<DeviceRecord[]>;
 }
@@ -89,6 +88,7 @@ export interface DeviceTransactionStore {
   updateSubscriberStatus?: (uid: string, patch: Partial<SuscriptorAdminRecord>) => Promise<void>;
   listDevicesBySubscriptionUid?: (subscriptionUid: string) => Promise<DeviceRecord[]>;
   hasAcceptedContract?: (uid: string, version: string) => Promise<boolean>;
+  deleteLegacyAccountEmails?: (uid: string) => Promise<void>;
 }
 
 export function isValidDeviceIdForRole(deviceId: string, role: DeviceRole): boolean {
@@ -243,9 +243,33 @@ export async function registerDeviceAtomic(
       };
     }
 
-    const cleanSubUid = subscriptionUid ? String(subscriptionUid).trim() || null : null;
+    let cleanSubUid = subscriptionUid ? String(subscriptionUid).trim() || null : null;
+
+    // Un pase puede llegar al volver de Mercado Pago antes de que el webhook
+    // haya acreditado el pago. En ese caso registramos el dispositivo sin
+    // vincular ni consumir el pase; la sincronización podrá reintentarlo luego.
+    if (cleanSubUid && subscriptionPassInfo) {
+      if (!ctx.getSubscriberInTx) {
+        cleanSubUid = null;
+      } else {
+        const subscriber = await ctx.getSubscriberInTx(cleanSubUid);
+        if (!evaluateSubscriberAccess(subscriber, now).active) {
+          cleanSubUid = null;
+        }
+      }
+    }
 
     if (cleanSubUid && subscriptionPassInfo) {
+      // La protección contra reutilización depende de un registro transaccional.
+      // Nunca registrar un dispositivo con pase si el almacén no puede comprobarlo y consumirlo.
+      if (!ctx.getConsumedSubscriptionPass || !ctx.createConsumedSubscriptionPass) {
+        return {
+          ok: false,
+          statusCode: 503,
+          code: 'SUBSCRIPTION_PASS_LEDGER_UNAVAILABLE',
+          reason: 'No está disponible el registro seguro de pases. Reintenta más tarde.'
+        };
+      }
       const passId = String(subscriptionPassInfo.jti || '').trim();
       if (!passId) {
         return {
@@ -255,16 +279,14 @@ export async function registerDeviceAtomic(
           reason: 'El pase de activación carece de identificador único.'
         };
       }
-      if (ctx.getConsumedSubscriptionPass) {
-        const consumed = await ctx.getConsumedSubscriptionPass(passId);
-        if (consumed) {
-          return {
-            ok: false,
-            statusCode: 403,
-            code: 'PASS_ALREADY_USED',
-            reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
-          };
-        }
+      const consumed = await ctx.getConsumedSubscriptionPass(passId);
+      if (consumed) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'PASS_ALREADY_USED',
+          reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
+        };
       }
     }
 
@@ -349,6 +371,16 @@ export async function getAndRefreshDeviceSessionAtomic(
     }
 
     const nowIso = now.toISOString();
+
+    // Completar las lecturas de vínculo y autorización antes de actualizar lastSeenAt.
+    let activeLink: DeviceLinkRecord | null = null;
+    let activeAuthorization: AuthorizationRecord | null = null;
+
+    if (device.activeLinkId) {
+      activeLink = await ctx.getLink(device.activeLinkId);
+      activeAuthorization = await ctx.getAuthorizationByLink(device.activeLinkId);
+    }
+
     ctx.updateDevice(cleanId, {
       lastSeenAt: nowIso,
       updatedAt: nowIso
@@ -359,14 +391,6 @@ export async function getAndRefreshDeviceSessionAtomic(
       lastSeenAt: nowIso,
       updatedAt: nowIso
     };
-
-    let activeLink: DeviceLinkRecord | null = null;
-    let activeAuthorization: AuthorizationRecord | null = null;
-
-    if (device.activeLinkId) {
-      activeLink = await ctx.getLink(device.activeLinkId);
-      activeAuthorization = await ctx.getAuthorizationByLink(device.activeLinkId);
-    }
 
     return {
       ok: true,
@@ -475,6 +499,34 @@ export async function bindDeviceSubscriptionAtomic(
     }
 
     if (subscriptionPassInfo) {
+      // La firma acredita el origen del pase, no que el pago ya esté aprobado.
+      // La habilitación solo se concede tras verificar la suscripción en Firestore.
+      if (!ctx.getSubscriberInTx) {
+        return {
+          ok: false,
+          statusCode: 503,
+          code: 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE',
+          reason: 'No se pudo verificar la suscripción en el servidor. Reintenta más tarde.'
+        };
+      }
+      const subscriber = await ctx.getSubscriberInTx(cleanSubUid);
+      if (!evaluateSubscriberAccess(subscriber, now).active) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'SUBSCRIPTION_NOT_ACTIVE',
+          reason: 'El pago todavía no figura acreditado. VEL volverá a verificarlo cuando actualices el estado.'
+        };
+      }
+
+      if (!ctx.getConsumedSubscriptionPass || !ctx.createConsumedSubscriptionPass) {
+        return {
+          ok: false,
+          statusCode: 503,
+          code: 'SUBSCRIPTION_PASS_LEDGER_UNAVAILABLE',
+          reason: 'No está disponible el registro seguro de pases. Reintenta más tarde.'
+        };
+      }
       const passId = String(subscriptionPassInfo.jti || '').trim();
       if (!passId) {
         return {
@@ -484,16 +536,14 @@ export async function bindDeviceSubscriptionAtomic(
           reason: 'El pase de activación carece de identificador único.'
         };
       }
-      if (ctx.getConsumedSubscriptionPass) {
-        const consumed = await ctx.getConsumedSubscriptionPass(passId);
-        if (consumed) {
-          return {
-            ok: false,
-            statusCode: 403,
-            code: 'PASS_ALREADY_USED',
-            reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
-          };
-        }
+      const consumed = await ctx.getConsumedSubscriptionPass(passId);
+      if (consumed) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'PASS_ALREADY_USED',
+          reason: 'Este pase de suscripción ya fue utilizado y no puede reutilizarse.'
+        };
       }
     }
 
@@ -913,10 +963,43 @@ export async function revokeDeviceAuthorizationAtomic(
       };
     }
 
-    const targetTerminalId = String(input.targetTerminalId || core.pairedPeerDeviceId || '').trim();
+    const requestedTerminalId = String(input.targetTerminalId || '').trim();
     const activeLinkId = core.activeLinkId || null;
 
+    // La identidad del terminal se obtiene del vínculo propiedad del CORE, nunca del
+    // identificador arbitrario enviado por el cliente.
+    const existingLink = activeLinkId ? await ctx.getLink(activeLinkId) : null;
+    if (
+      activeLinkId &&
+      (!existingLink ||
+        existingLink.coreDeviceId !== coreDeviceId ||
+        existingLink.terminalDeviceId !== core.pairedPeerDeviceId)
+    ) {
+      return {
+        ok: false,
+        statusCode: 409,
+        code: 'PAIRING_STATE_MISMATCH',
+        reason: 'El vínculo registrado no coincide con el dispositivo emparejado de VEL CORE.'
+      };
+    }
+
+    const linkedTerminalId = existingLink?.terminalDeviceId || core.pairedPeerDeviceId || '';
+    if (requestedTerminalId && requestedTerminalId !== linkedTerminalId) {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: 'PEER_MISMATCH',
+        reason: 'VEL CORE solo puede revocar el teléfono que figura vinculado a su propia identidad.'
+      };
+    }
+
+    const targetTerminalId = linkedTerminalId;
     const terminal = targetTerminalId ? await ctx.getDevice(targetTerminalId) : null;
+    const linkIdToRevoke = activeLinkId;
+
+    // Todas las lecturas de la transacción terminan antes de la primera escritura.
+    const existingAuth = linkIdToRevoke ? await ctx.getAuthorizationByLink(linkIdToRevoke) : null;
+
     if (terminal && terminal.authUid && terminal.status !== 'revoked') {
       ctx.updateDevice(terminal.deviceId, {
         status: 'revoked',
@@ -937,26 +1020,21 @@ export async function revokeDeviceAuthorizationAtomic(
       });
     }
 
-    const linkIdToRevoke = activeLinkId || terminal?.activeLinkId || null;
-    if (linkIdToRevoke) {
-      const existingLink = await ctx.getLink(linkIdToRevoke);
-      if (existingLink) {
-        ctx.updateLink?.(linkIdToRevoke, {
-          status: 'revoked',
-          revokedAt: nowIso,
-          revokedByDeviceId: coreDeviceId,
-          revocationReason: revReason
-        });
-      }
-      const existingAuth = await ctx.getAuthorizationByLink(linkIdToRevoke);
-      if (existingAuth) {
-        ctx.updateAuthorization?.(linkIdToRevoke, {
-          status: 'revoked',
-          revokedAt: nowIso,
-          revokedByDeviceId: coreDeviceId,
-          lastActivityAt: nowIso
-        });
-      }
+    if (linkIdToRevoke && existingLink) {
+      ctx.updateLink?.(linkIdToRevoke, {
+        status: 'revoked',
+        revokedAt: nowIso,
+        revokedByDeviceId: coreDeviceId,
+        revocationReason: revReason
+      });
+    }
+    if (linkIdToRevoke && existingAuth) {
+      ctx.updateAuthorization?.(linkIdToRevoke, {
+        status: 'revoked',
+        revokedAt: nowIso,
+        revokedByDeviceId: coreDeviceId,
+        lastActivityAt: nowIso
+      });
     }
 
     const corePatch: Partial<DeviceRecord> = {
@@ -1108,8 +1186,7 @@ export async function ensureSubscriberAccountAtomic(
   }
 
   const nowIso = now.toISOString();
-
-  return store.runTransaction(async (ctx) => {
+  const outcome = await store.runTransaction(async (ctx) => {
     const existingByUid = ctx.getSubscriberInTx
       ? await ctx.getSubscriberInTx(cleanUid)
       : store.getSubscriber
@@ -1135,28 +1212,10 @@ export async function ensureSubscriberAccountAtomic(
       };
     }
 
-    if (ctx.findSubscribersByEmailInTx) {
-      const sameEmailDocs = await ctx.findSubscribersByEmailInTx(cleanEmail);
-      const conflict = sameEmailDocs.find(
-        (doc) =>
-          doc.uid !== cleanUid &&
-          doc.estado !== 'cancelado' &&
-          !doc.bajaSolicitadaEl
-      );
-      if (conflict) {
-        return {
-          ok: false,
-          statusCode: 409,
-          code: 'DUPLICATE_ACCOUNT_EMAIL',
-          reason:
-            'Ya existe una cuenta VEL registrada con este correo electrónico bajo otra sesión. Utiliza tu cuenta original para evitar duplicados.'
-        };
-      }
-    }
-
+    // Firebase Authentication es la autoridad del correo. Firestore solo conserva
+    // el UID aleatorio/técnico de la cuenta y el estado comercial, nunca el email.
     const newRecord: SuscriptorAdminRecord = {
       uid: cleanUid,
-      email: cleanEmail,
       estado: 'pendiente_pago',
       plan: null,
       fechaAlta: nowIso,
@@ -1180,6 +1239,12 @@ export async function ensureSubscriberAccountAtomic(
       subscriber: newRecord
     };
   });
+
+  if (outcome.ok && store.deleteLegacyAccountEmails) {
+    await store.deleteLegacyAccountEmails(cleanUid);
+  }
+
+  return outcome;
 }
 
 export function toAccountDeviceSummary(device: DeviceRecord): AccountDeviceSummary {
@@ -1237,13 +1302,36 @@ export async function deactivateAccountAndDevicesAtomic(
       ? await store.listDevicesBySubscriptionUid(cleanUid)
       : [];
 
-    const revokedDeviceIds: string[] = [];
     const linkIdsToRevoke = new Set<string>();
-
     for (const dev of linkedDevices) {
-      if (dev.activeLinkId) {
-        linkIdsToRevoke.add(dev.activeLinkId);
+      if (dev.activeLinkId) linkIdsToRevoke.add(dev.activeLinkId);
+    }
+
+    // Fase de lectura: cargar todos los vínculos, autorizaciones y pares antes de
+    // programar cualquier escritura en la transacción Firestore.
+    const linksById = new Map<string, DeviceLinkRecord | null>();
+    const authsByLinkId = new Map<string, AuthorizationRecord | null>();
+    const devicesById = new Map<string, DeviceRecord>();
+    for (const dev of linkedDevices) devicesById.set(dev.deviceId, dev);
+
+    for (const linkId of linkIdsToRevoke) {
+      const link = await ctx.getLink(linkId);
+      linksById.set(linkId, link);
+      authsByLinkId.set(linkId, await ctx.getAuthorizationByLink(linkId));
+
+      if (link) {
+        for (const peerId of [link.coreDeviceId, link.terminalDeviceId]) {
+          if (peerId && !devicesById.has(peerId)) {
+            const peer = await ctx.getDevice(peerId);
+            if (peer) devicesById.set(peerId, peer);
+          }
+        }
       }
+    }
+
+    // Fase de escritura: no se realizan más lecturas después de este punto.
+    const revokedDeviceIds: string[] = [];
+    for (const dev of linkedDevices) {
       if (dev.status !== 'revoked' || dev.activeLinkId || dev.pairedPeerDeviceId) {
         ctx.updateDevice(dev.deviceId, {
           status: 'revoked',
@@ -1259,7 +1347,7 @@ export async function deactivateAccountAndDevicesAtomic(
 
     const revokedLinkIds: string[] = [];
     for (const linkId of linkIdsToRevoke) {
-      const link = await ctx.getLink(linkId);
+      const link = linksById.get(linkId) || null;
       if (link && link.status !== 'revoked') {
         ctx.updateLink?.(linkId, {
           status: 'revoked',
@@ -1268,26 +1356,26 @@ export async function deactivateAccountAndDevicesAtomic(
           revocationReason: cleanReason
         });
       }
+
       if (link) {
         for (const peerId of [link.coreDeviceId, link.terminalDeviceId]) {
-          if (peerId && !revokedDeviceIds.includes(peerId)) {
-            const peer = await ctx.getDevice(peerId);
-            if (peer && (peer.status !== 'revoked' || peer.activeLinkId === linkId)) {
-              ctx.updateDevice(peerId, {
-                status: 'revoked',
-                activeLinkId: null,
-                pairedPeerDeviceId: null,
-                revokedAt: peer.revokedAt || nowIso,
-                revokedReason: peer.revokedReason || cleanReason,
-                updatedAt: nowIso
-              });
-              revokedDeviceIds.push(peerId);
-            }
+          if (!peerId || revokedDeviceIds.includes(peerId)) continue;
+          const peer = devicesById.get(peerId);
+          if (peer && (peer.status !== 'revoked' || peer.activeLinkId === linkId)) {
+            ctx.updateDevice(peerId, {
+              status: 'revoked',
+              activeLinkId: null,
+              pairedPeerDeviceId: null,
+              revokedAt: peer.revokedAt || nowIso,
+              revokedReason: peer.revokedReason || cleanReason,
+              updatedAt: nowIso
+            });
+            revokedDeviceIds.push(peerId);
           }
         }
       }
 
-      const auth = await ctx.getAuthorizationByLink(linkId);
+      const auth = authsByLinkId.get(linkId) || null;
       if (auth && auth.status !== 'revoked') {
         ctx.updateAuthorization?.(linkId, {
           status: 'revoked',
@@ -1373,19 +1461,6 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
           async getSubscriberInTx(uid: string): Promise<SuscriptorAdminRecord | null> {
             return tx.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
           },
-          async findSubscribersByEmailInTx(normalizedEmail: string): Promise<SuscriptorAdminRecord[]> {
-            const rows = await tx.runQuery<SuscriptorAdminRecord>('', {
-              from: [{ collectionId: 'suscriptores' }],
-              where: {
-                fieldFilter: {
-                  field: { fieldPath: 'email' },
-                  op: 'EQUAL',
-                  value: { stringValue: normalizedEmail }
-                }
-              }
-            });
-            return rows.map((r) => r.data);
-          },
           setSubscriberInTx(
             uid: string,
             record: Partial<SuscriptorAdminRecord>,
@@ -1416,6 +1491,24 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
     },
     async updateSubscriberStatus(uid: string, patch: Partial<SuscriptorAdminRecord>): Promise<void> {
       await client.updateDocument(`suscriptores/${uid}`, patch);
+    },
+    async deleteLegacyAccountEmails(uid: string): Promise<void> {
+      await client.deleteDocumentFields(`suscriptores/${uid}`, ['email']);
+      const preferences = await client.runQuery<Record<string, any>>('', {
+        from: [{ collectionId: 'preferencias_pago' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'uid' },
+            op: 'EQUAL',
+            value: { stringValue: uid }
+          }
+        }
+      });
+      await Promise.all(
+        preferences.map((preference) =>
+          client.deleteDocumentFields(`preferencias_pago/${preference.id}`, ['email'])
+        )
+      );
     },
     async listDevicesBySubscriptionUid(subscriptionUid: string): Promise<DeviceRecord[]> {
       const rows = await client.runQuery<DeviceRecord>('', {

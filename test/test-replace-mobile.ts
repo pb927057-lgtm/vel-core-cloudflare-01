@@ -211,7 +211,7 @@ function makeVerifyTokenFn() {
         authenticated: true as const,
         uid,
         email: `${uid}@vel.test`,
-        claims: { firebase: { sign_in_provider: 'emailLink' } }
+        claims: { email: `${uid}@vel.test`, email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
       };
     }
     if (!raw.startsWith('valid-token-')) {
@@ -424,7 +424,7 @@ async function runTests() {
     await waitFor(
       () =>
         coreManager.getSnapshot().items.length === 2 &&
-        mov1Manager.getSnapshot().items.every((i) => i.syncStatus === 'synced'),
+        mov1Manager.getSnapshot().items.length === 0,
       5000,
       'Datos previos copiados en CORE'
     );
@@ -516,7 +516,7 @@ async function runTests() {
     await waitFor(
       () =>
         coreManager.getSnapshot().items.some((i) => i.title === 'Desde MÓVIL 2') &&
-        mov2Manager!.getSnapshot().items.every((i) => i.syncStatus === 'synced'),
+        mov2Manager!.getSnapshot().items.length === 0,
       5000,
       'MÓVIL 2 transfiere datos cifrados a CORE'
     );

@@ -7,7 +7,7 @@ Un canal WebSocket persistente para conectar **VEL CORE** y **VEL MÓVIL** en ti
 El Relay de VEL es **directo y sin nube para tus archivos**:
 - Nunca almacena fotos, videos, notas ni archivos en disco, Firebase ni Render (transporte exclusivo en memoria RAM).
 - Autentica cada dispositivo verificando **Firebase ID Token** y las vinculaciones y suscripciones reales en **Cloud Firestore**.
-- Si el destinatario está desconectado, no guarda copias en la nube ni crea colas diferidas; notifica `RECIPIENT_OFFLINE` y el usuario conserva el elemento en estado *Pendiente* en VEL MÓVIL para reintentar manualmente cuando VEL CORE esté conectado.
+- Si el destinatario está desconectado, no guarda copias en la nube ni crea colas diferidas. MÓVIL informa `RECIPIENT_OFFLINE` y no persiste el contenido; el usuario debe volver a seleccionar o capturar el elemento cuando VEL CORE esté conectado.
 
 ---
 
@@ -24,7 +24,7 @@ El Relay de VEL es **directo y sin nube para tus archivos**:
 
 ## Variables de entorno requeridas
 
-### A. En el servicio donde alojes el Relay (`server-vel-repo/relay-server.ts`)
+### A. En el servicio donde alojes el Relay (`server-vel/relay-server.ts`)
 
 | Variable | Obligatoria | Descripción |
 |---|---|---|
@@ -35,7 +35,7 @@ El Relay de VEL es **directo y sin nube para tus archivos**:
 
 - **Comando de instalación (Build):** `npm install`
 - **Comando de arranque (Start):** `npm run relay:start`
-- **Health Check path:** `/health` (responde JSON HTTP `200` con `status: "UP"` y `firebaseAdminConfigured`).
+- **Health Check path:** `/health` (responde HTTP `200` con `status: "UP"` solo cuando Firebase Admin está configurado; si falta configuración responde HTTP `503` con `status: "DEGRADED"`).
 
 ### B. En Cloudflare Workers (`vel-core-cloudflare-01`)
 
@@ -51,12 +51,44 @@ El Relay de VEL es **directo y sin nube para tus archivos**:
 
 ## Prueba real con dos teléfonos (Paso a paso)
 
-1. Despliega `server-vel-repo/relay-server.ts` en Render con TLS (`wss://...`) y confirma que `https://server-vel.onrender.com/health` devuelva `{"status":"UP","firebaseAdminConfigured":true,...}`.
+1. Despliega `server-vel/relay-server.ts` en Render con TLS (`wss://...`) y confirma que `https://server-vel.onrender.com/health` devuelva `{"status":"UP","firebaseAdminConfigured":true,...}`.
 2. En Cloudflare Workers (`vel-core-cloudflare-01` → *Variables and Secrets*), configura `VEL_RELAY_WSS_URL=wss://server-vel.onrender.com`, `APP_BASE_URL=https://vel-core-cloudflare-01.pb927057.workers.dev` y `FIREBASE_SERVICE_ACCOUNT`, y despliega el Worker.
 3. Verifica en Firebase Console que **Authentication > Sign-in method > Anonymous** y **Email link (passwordless)** estén habilitados, y que `vel-core-cloudflare-01.pb927057.workers.dev` esté en **Authorized domains**.
 4. **Teléfono 1 (VEL CORE):** Abre la PWA desde Cloudflare Workers, sigue el Paso 1 para **instalar VEL como app en tu pantalla** y luego ábrela desde su ícono. Elige **VEL CORE**.
 5. En **Teléfono 1 (CORE)** verás un **código de 6 dígitos** (válido por 5 minutos).
 6. **Teléfono 2 (VEL MÓVIL):** Instala y abre VEL desde su ícono en el segundo teléfono, elige **VEL MÓVIL**, ingresa el código de **6 dígitos** del CORE y pulsa **Conectar** (requiere suscripción activa).
 7. Ambos teléfonos quedan conectados de inmediato en **Un solo paso**.
-8. Envía una nota, foto, video o archivo desde **VEL MÓVIL**: el elemento queda guardado localmente en **VEL MÓVIL** y se copia cifrado al almacenamiento local de **VEL CORE** sin guardarse en la nube. Si CORE no está conectado en ese momento, queda como *Pendiente* en MÓVIL para reintentar manualmente cuando CORE vuelva a estar conectado.
+8. Envía una nota, foto, video o archivo desde **VEL MÓVIL**: el contenido saliente permanece solo en memoria RAM durante el envío cifrado y se elimina de esa memoria cuando CORE confirma la recepción. La copia persistente queda únicamente en el almacenamiento local de **VEL CORE**. Si CORE no está conectado, VEL no guarda el contenido ni crea una cola; avisa al usuario para volver a seleccionarlo cuando ambos teléfonos estén conectados. El Web Share Target se mantiene deshabilitado para evitar que el Service Worker guarde archivos compartidos en IndexedDB de MÓVIL.
 9. Si borras un elemento en **VEL MÓVIL** (*Borrar de este móvil*), solo se elimina de ese teléfono y se conserva la copia en **VEL CORE**. Desde el icono **⚙ Ajustes** en VEL CORE puedes cambiar o desconectar el VEL MÓVIL vinculado cuando quieras.
+
+
+---
+
+## Despliegue de reglas Firestore (obligatorio antes de la prueba real)
+
+El archivo fuente de reglas de esta versión es `firestore.rules`, registrado en `firebase.json` y asociado al proyecto `proyecto-vel` mediante `.firebaserc`. **Que el archivo esté en GitHub y pase las comprobaciones estáticas no significa que Firebase ya lo esté aplicando.**
+
+Antes de probar altas, contratos, dispositivos o pagos en el proyecto real, hay que publicar exactamente esas reglas en Firebase:
+
+### Opción A — Firebase Console (sin instalar herramientas)
+
+1. Abrir [Firebase Console](https://console.firebase.google.com/) e ingresar al proyecto **proyecto-vel**.
+2. Entrar en **Firestore Database → Rules**.
+3. Abrir el archivo `firestore.rules` de esta rama de GitHub y copiar su contenido completo.
+4. Reemplazar el contenido del editor de reglas por ese archivo completo.
+5. Revisar que las tres reglas de creación comercial/contractual exijan `email_verified == true` y que el bloque final mantenga el rechazo por defecto.
+6. Pulsar **Publish** y comprobar que Firebase confirme la publicación.
+
+No habilitar reglas generales como `allow read, write: if true`, ni abrir colecciones comerciales al cliente.
+
+### Opción B — Firebase CLI (si ya está instalada)
+
+Desde la raíz del repositorio, con sesión autorizada en el proyecto:
+
+```bash
+firebase deploy --only firestore:rules --project proyecto-vel
+```
+
+### Estado de esta entrega
+
+Las reglas están preparadas y validadas estáticamente en la rama `fix/vel-activation-and-ui`, pero **no se ha confirmado su publicación en Firebase**. No declarar lista la prueba real ni fusionar a producción hasta verificar esa publicación.

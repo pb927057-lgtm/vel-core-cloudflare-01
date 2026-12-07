@@ -1,6 +1,5 @@
 import http from 'http';
 import crypto from 'crypto';
-import fs from 'fs';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 import 'dotenv/config';
@@ -31,13 +30,6 @@ import type {
   DeviceRole
 } from '../server-vel-repo/shared/types';
 import type { SubscriptionRuntimeStatus } from '../src/contracts/velContracts';
-
-export interface AuthorizationRecord {
-  terminalId: string;
-  coreId: string;
-  pairedAt: number;
-  fingerprint: string;
-}
 
 export interface RevocationRecord {
   terminalId: string;
@@ -91,6 +83,7 @@ interface EphemeralPairingOffer {
 
 export interface VelRelayServerOptions {
   port?: number;
+  /** @deprecated El relay no usa almacenamiento local para autorizaciones ni contenido. */
   storageDir?: string;
   deviceStore?: DeviceTransactionStore;
   verifyToken?: (authHeader?: string) => Promise<TokenVerificationResult>;
@@ -151,9 +144,6 @@ async function verifyEcdsaAuthProof(
 
 export class VelRelayServer {
   private port: number;
-  private dataDir: string;
-  private authFile: string;
-  private revFile: string;
   private options: Required<
     Pick<
       VelRelayServerOptions,
@@ -181,14 +171,12 @@ export class VelRelayServer {
   private pendingChallenges = new WeakMap<WebSocket, PendingChallengeState>();
   private seenOperationIds = new Map<string, number>();
 
-  private authorizations = new Map<string, AuthorizationRecord>();
   private revocations = new Map<string, RevocationRecord>();
   private pairingOffers = new Map<string, EphemeralPairingOffer>();
 
   constructor(portOrOptions: number | VelRelayServerOptions = 8080, storageDir?: string) {
     if (typeof portOrOptions === 'object' && portOrOptions !== null) {
       this.port = portOrOptions.port ?? parseInt(process.env.RELAY_PORT || '8080', 10);
-      this.dataDir = portOrOptions.storageDir || path.join(process.cwd(), 'server-vel', 'data');
       this.customDeviceStore = portOrOptions.deviceStore;
       this.customVerifyToken = portOrOptions.verifyToken;
       this.customHasDbCredentials = portOrOptions.hasDbCredentials;
@@ -208,7 +196,7 @@ export class VelRelayServer {
       };
     } else {
       this.port = portOrOptions;
-      this.dataDir = storageDir || path.join(process.cwd(), 'server-vel', 'data');
+      void storageDir; // Compatibilidad con pruebas/versiones anteriores; no se crea almacenamiento local.
       this.options = {
         maxConnections: DEFAULT_MAX_CONNECTIONS,
         maxPayloadBytes: DEFAULT_MAX_PAYLOAD_BYTES,
@@ -235,8 +223,6 @@ export class VelRelayServer {
       ]);
     }
 
-    this.authFile = path.join(this.dataDir, 'authorizations.json');
-    this.revFile = path.join(this.dataDir, 'revocations.json');
   }
 
   private getDeviceStore(): DeviceTransactionStore | null {
@@ -384,23 +370,6 @@ export class VelRelayServer {
     }
   }
 
-  public loadPersistence() {
-    try {
-      if (fs.existsSync(this.authFile)) {
-        const list: AuthorizationRecord[] = JSON.parse(fs.readFileSync(this.authFile, 'utf8'));
-        this.authorizations.clear();
-        for (const item of list) this.authorizations.set(item.terminalId, item);
-      }
-    } catch {}
-    try {
-      if (fs.existsSync(this.revFile)) {
-        const list: RevocationRecord[] = JSON.parse(fs.readFileSync(this.revFile, 'utf8'));
-        this.revocations.clear();
-        for (const item of list) this.revocations.set(item.terminalId, item);
-      }
-    } catch {}
-  }
-
   public start(): Promise<number> {
     this.startedAt = Date.now();
     return new Promise((resolve) => {
@@ -409,18 +378,19 @@ export class VelRelayServer {
           const hasCreds = this.customHasDbCredentials
             ? this.customHasDbCredentials()
             : hasFirebaseAdminCredentials();
-          res.writeHead(200, {
+          const firebaseConfigured = hasCreds || Boolean(this.customDeviceStore);
+          res.writeHead(firebaseConfigured ? 200 : 503, {
             'Content-Type': 'application/json',
             'Cache-Control': 'no-store'
           });
           res.end(
             JSON.stringify({
-              status: 'UP',
+              status: firebaseConfigured ? 'UP' : 'DEGRADED',
               service: 'VEL-Relay',
               protocol: 'VEL-RELAY-v3-DIRECT',
               activeConnections: this.clients.size,
               pendingPairingOffers: this.pairingOffers.size,
-              firebaseAdminConfigured: hasCreds || Boolean(this.customDeviceStore),
+              firebaseAdminConfigured: firebaseConfigured,
               uptimeSeconds: Math.floor((Date.now() - this.startedAt) / 1000)
             })
           );
@@ -539,7 +509,7 @@ export class VelRelayServer {
           try {
             await this.handleMessage(ws, data);
           } catch (err: any) {
-            this.logEvent('HANDLER_ERROR', { message: err?.message || 'unknown' });
+            this.logEvent('HANDLER_ERROR', { errorType: err?.name || 'Error' });
             this.sendJson(ws, {
               type: 'ERROR',
               error: 'INTERNAL_RELAY_ERROR',
@@ -2075,7 +2045,8 @@ export class VelRelayServer {
 
     const coreId = String(msg.coreId || sender.deviceId).trim();
     const targetTerminalId = msg.targetTerminalId ? String(msg.targetTerminalId).trim() : null;
-    const reason = String(msg.reason || 'Desvinculado por el usuario desde VEL CORE').trim();
+    // La revocación conserva solo un código técnico; nunca persistir texto libre enviado por el cliente.
+    const reason = 'revoked_by_core';
 
     if (coreId !== sender.deviceId) {
       this.sendJson(ws, { type: 'ERROR', error: 'IDENTITY_MISMATCH' });
@@ -2113,7 +2084,6 @@ export class VelRelayServer {
         revokedAt: Date.now(),
         reason
       });
-      this.authorizations.delete(revokedId);
 
       const activeTerminal = this.clients.get(revokedId);
       if (activeTerminal && activeTerminal.ws.readyState === WebSocket.OPEN) {

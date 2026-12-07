@@ -2,14 +2,18 @@
   "id": "/",
   "name": "VEL",
   "short_name": "VEL",
-  "description": "Sistema de seguridad y protección de la información con cifrado de extremo a extremo E2EE y custodia local en VEL CORE.",
+  "description": "Aplicación VEL para conectar VEL CORE y VEL MÓVIL, con custodia de la información personal en VEL CORE.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
   "theme_color": "#0B1220",
   "background_color": "#0B1220",
-  "categories": ["security", "productivity", "utilities"],
+  "categories": [
+    "security",
+    "productivity",
+    "utilities"
+  ],
   "icons": [
     {
       "src": "/pwa-192x192.png",
@@ -35,43 +39,5 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
-  ],
-  "share_target": {
-    "action": "/share-target",
-    "method": "POST",
-    "enctype": "multipart/form-data",
-    "params": {
-      "title": "title",
-      "text": "text",
-      "url": "url",
-      "files": [
-        {
-          "name": "media",
-          "accept": [
-            "image/*",
-            "video/*",
-            "audio/*",
-            ".opus",
-            ".ogg",
-            ".m4a",
-            ".mp3",
-            "application/pdf",
-            "text/plain",
-            ".txt",
-            "application/zip",
-            "application/x-zip-compressed",
-            ".zip",
-            "text/vcard",
-            "text/x-vcard",
-            ".vcf",
-            "application/msword",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/vnd.ms-excel",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "*/*"
-          ]
-        }
-      ]
-    }
-  }
+  ]
 }

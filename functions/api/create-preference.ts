@@ -116,7 +116,6 @@ export async function defaultRecordPreferenceIntent(
       const prefRecord: PreferenciaPagoRecord = {
         preferenceId,
         uid,
-        email,
         amount: effectivePricing.monto,
         currencyId: effectivePricing.moneda,
         isHistoricalPrice: effectivePricing.isHistorical,
@@ -129,7 +128,6 @@ export async function defaultRecordPreferenceIntent(
 
     const basePatch: Record<string, any> = {
       uid,
-      email,
       modalidadComercial: 'manual_30d',
       mpPreferenceId: preferenceId,
       mpExternalReference: uid,
@@ -153,6 +151,20 @@ export async function defaultRecordPreferenceIntent(
     } else {
       tx.setDocument(`suscriptores/${uid}`, basePatch, true);
     }
+  });
+
+  // El correo se entrega directamente a Mercado Pago desde Firebase Auth,
+  // pero no se conserva en los documentos comerciales de Firestore.
+  await Promise.all([
+    client.deleteDocumentFields(`suscriptores/${uid}`, ['email']),
+    client.deleteDocumentFields(`preferencias_pago/${preferenceId}`, ['email'])
+  ]).catch((cleanupError: any) => {
+    // La preferencia nueva nunca incluye email; la limpieza histórica se reintenta
+    // al consultar/vincular la cuenta o al procesar el webhook.
+    console.warn(
+      '[VEL] Limpieza de correo heredado diferida:',
+      cleanupError?.message || 'error desconocido'
+    );
   });
 }
 
@@ -228,8 +240,14 @@ export async function handleCreatePreference(
       403,
       {
         success: false,
-        code: 'ANONYMOUS_NOT_ALLOWED',
-        error: 'Para contratar una suscripción debes iniciar sesión con tu correo electrónico.'
+        code:
+          tokenCheck.claims?.firebase?.sign_in_provider && tokenCheck.claims.firebase.sign_in_provider !== 'anonymous'
+            ? 'EMAIL_NOT_VERIFIED'
+            : 'ANONYMOUS_NOT_ALLOWED',
+        error:
+          tokenCheck.claims?.firebase?.sign_in_provider && tokenCheck.claims.firebase.sign_in_provider !== 'anonymous'
+            ? 'Debes verificar tu correo electrónico antes de contratar una suscripción.'
+            : 'Para contratar una suscripción debes iniciar sesión con tu correo electrónico.'
       },
       corsHeaders
     );

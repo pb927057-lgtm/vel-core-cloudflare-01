@@ -22,7 +22,17 @@ export async function handleRelayConfig(context: CloudflarePagesContext): Promis
   const rawViteUrl = cleanEnvValue(env.VITE_VEL_RELAY_WSS_URL);
 
   const resolved = rawServerUrl || rawViteUrl;
-  const isValidWsUrl = /^wss?:\/\/.+/i.test(resolved);
+  let isValidWsUrl = false;
+  try {
+    const parsed = new URL(resolved);
+    isValidWsUrl =
+      parsed.protocol === 'wss:' &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password;
+  } catch {
+    isValidWsUrl = false;
+  }
 
   if (!isValidWsUrl) {
     return jsonResponse(

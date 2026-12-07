@@ -1,0 +1,61 @@
+name: VEL validation
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - fix/vel-activation-and-ui
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Pin npm 10 for existing lockfile compatibility
+        run: npm install --global npm@10
+      - name: Install dependencies
+        run: npm ci
+      - name: Enforce dependency security audit
+        run: npm audit --audit-level=moderate
+      - name: Production build
+        run: npm run build
+      - name: Cloudflare Worker dry-run bundle
+        run: npx --yes wrangler@4.135.0 deploy --dry-run --outdir /tmp/vel-worker-dry-run
+      - name: TypeScript check
+        run: npm run lint
+      - name: PWA manifest and service worker validation
+        run: |
+          node --check public/sw.js
+          node -e "const m = JSON.parse(require('fs').readFileSync('public/manifest.json', 'utf8')); if (m.share_target) throw new Error('Web Share Target must stay disabled on MÓVIL')"
+          node -e "const f = JSON.parse(require('fs').readFileSync('firebase.json', 'utf8')); if (f.firestore?.rules !== 'firestore.rules') throw new Error('Firestore rules must be registered in firebase.json')"
+          node -e "const f = JSON.parse(require('fs').readFileSync('.firebaserc', 'utf8')); if (f.projects?.default !== 'proyecto-vel') throw new Error('Firebase default project must be proyecto-vel')"
+          node -e "const r = require('fs').readFileSync('firestore.rules', 'utf8'); const n = (r.match(/email_verified == true/g) || []).length; if (n < 3) throw new Error('Firestore must require verified email for subscriber and contract creation')"
+          node -e "const h = require('fs').readFileSync('index.html', 'utf8'); if (!h.includes('<meta name=\"referrer\" content=\"no-referrer\"')) throw new Error('Activation return tokens must not leak via Referer headers')"
+          if grep -q "handleShareTargetPost" public/sw.js; then echo "Share Target persistence handler must be removed"; exit 1; fi
+      - name: Cloudflare API regression tests
+        run: npx tsx test/test-cloudflare-functions.ts
+      - name: CORE-only file transfer tests
+        run: npx tsx test/test-stage2-file-transfer.ts
+      - name: Offline and reconnection tests
+        run: npx tsx test/test-offline-reconnection.ts
+      - name: End-to-end encryption tests
+        run: npx tsx test/test-relay-e2ee.ts
+      - name: WebSocket relay authorization and RAM-only tests
+        run: npx tsx server-vel/test-relay.ts
+      - name: Pairing and subscription access tests
+        run: |
+          npx tsx test/test-pairing-states-controlled.ts
+          npx tsx test/test-subscription-access-control.ts
+      - name: Replace mobile and recovery tests
+        run: npx tsx test/test-replace-mobile.ts

@@ -655,6 +655,11 @@ export async function syncPersistedDeviceSession(
       updatedAt: new Date().toISOString()
     };
     await storage.saveIdentity(updated);
+    // Si el servidor ya confirma que la cuenta está vinculada, el pase de un solo uso
+    // dejó de ser necesario (incluye el caso de respuesta perdida después del commit).
+    if (serverDevice.subscriptionUid && typeof storage.deleteConfig === 'function') {
+      await storage.deleteConfig(SUBSCRIPTION_PASS_CONFIG_KEY).catch(() => {});
+    }
 
     return {
       synced: true,
@@ -1061,6 +1066,9 @@ export async function bindCommercialAccountToDevice(
       updatedAt: new Date().toISOString()
     };
     await storage.saveIdentity(updated);
+    if (updated.subscriptionUid && typeof storage.deleteConfig === 'function') {
+      await storage.deleteConfig(SUBSCRIPTION_PASS_CONFIG_KEY).catch(() => {});
+    }
 
     return {
       success: true,

@@ -50,7 +50,7 @@ export function evaluateSubscriberAccess(
       estado: 'no_registrado',
       venceEl: null,
       reason:
-        'No se encontró suscripción activa para esta cuenta. Contrata tu mes en Blogger con Mercado Pago.'
+        'No se encontró una suscripción activa para esta cuenta.'
     };
   }
 
@@ -78,7 +78,7 @@ export function evaluateSubscriberAccess(
       venceEl: subData.venceEl || null,
       shouldPersistEstado: nextEstado,
       reason:
-        'Tu período mensual de 30 días venció. Tus copias locales siguen intactas; renueva en Blogger con Mercado Pago para reactivar el envío.'
+        'Tu período mensual de 30 días venció. Tus copias locales siguen intactas; renueva tu suscripción para reactivar el envío.'
     };
   }
 
@@ -104,7 +104,7 @@ export function evaluateSubscriberAccess(
       venceEl: subData.venceEl || null,
       shouldPersistEstado: 'suspendido',
       reason:
-        'El período de gracia de 7 días ha finalizado. Renueva en Blogger con Mercado Pago para reactivar el envío entre tus teléfonos.'
+        'El período de gracia de 7 días ha finalizado. Renueva tu suscripción para reactivar el envío entre tus teléfonos.'
     };
   }
 
@@ -115,7 +115,7 @@ export function evaluateSubscriberAccess(
     reason:
       estado === 'pendiente_pago'
         ? 'Tu suscripción está pendiente de pago en Mercado Pago.'
-        : 'Tu suscripción mensual no está activa. Renueva 30 días en Blogger con Mercado Pago para reactivar el envío.'
+        : 'Tu suscripción mensual no está activa. Renueva para reactivar el envío entre tus teléfonos.'
   };
 }
 
@@ -473,7 +473,7 @@ export async function verifySubscriptionPass(
       return {
         valid: false,
         code: 'EXPIRED',
-        reason: 'El pase de activación expiró. Vuelve a abrir VEL desde Blogger.'
+        reason: 'El pase de activación expiró. Solicita un nuevo enlace de activación desde el portal de VEL.'
       };
     }
 

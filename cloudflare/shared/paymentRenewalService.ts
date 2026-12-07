@@ -258,9 +258,28 @@ export async function processVerifiedPaymentAtomic(
       const revertReason = isExplicitReversalStatus ? paymentStatus : 'partially_refunded';
 
       if (alreadyProcessed) {
+        const trackedUid = String(alreadyProcessed.uid || '').trim();
         const trackedPrefId = alreadyProcessed.preferenceId
           ? String(alreadyProcessed.preferenceId).trim()
           : null;
+
+        // Una notificación de reversión solo puede modificar la cuenta y la
+        // preferencia a las que quedó ligado originalmente este paymentId.
+        // No confiar únicamente en el external_reference del webhook actual.
+        if (
+          trackedUid !== externalRef ||
+          (candidatePreferenceId && trackedPrefId && candidatePreferenceId !== trackedPrefId)
+        ) {
+          return {
+            ok: false,
+            grantedDays: 0,
+            uid: trackedUid || undefined,
+            paymentId,
+            paymentStatus,
+            preferenceId: trackedPrefId,
+            reason: 'La reversión no coincide con la cuenta o la preferencia del pago registrado. No se modificó ninguna suscripción.'
+          };
+        }
 
         if (alreadyProcessed.reverted || alreadyProcessed.status === 'reverted') {
           return {
@@ -435,6 +454,71 @@ export async function processVerifiedPaymentAtomic(
     }
 
     const effectivePricing = resolveEffectiveSubscriberPricing(subscriber, currentPricing);
+
+    // Checkout Pro solo acredita una preferencia creada y registrada por VEL.
+    // No basta con que el pago incluya un external_reference y un importe coincidente.
+    if (!candidatePreferenceId || !ctx.getPreference || !matchedPreference) {
+      return {
+        ok: false,
+        grantedDays: 0,
+        uid: externalRef,
+        paymentId,
+        paymentStatus,
+        preferenceId: candidatePreferenceId,
+        reason: 'No existe una preferencia de pago VEL verificable para este pago. No se acredita la suscripción.'
+      };
+    }
+
+    if (matchedPreference.uid !== externalRef) {
+      return {
+        ok: false,
+        grantedDays: 0,
+        uid: externalRef,
+        paymentId,
+        paymentStatus,
+        preferenceId: candidatePreferenceId,
+        reason: 'La preferencia de pago VEL pertenece a otra cuenta.'
+      };
+    }
+
+    if (
+      Number(matchedPreference.amount) !== effectivePricing.monto ||
+      String(matchedPreference.currencyId || '').toUpperCase().trim() !== effectivePricing.moneda
+    ) {
+      return {
+        ok: false,
+        grantedDays: 0,
+        uid: externalRef,
+        paymentId,
+        paymentStatus,
+        preferenceId: candidatePreferenceId,
+        reason: 'El importe o la moneda de la preferencia registrada no coincide con la tarifa contratada.'
+      };
+    }
+
+    if (matchedPreference.status !== 'created') {
+      return {
+        ok: false,
+        grantedDays: 0,
+        uid: externalRef,
+        paymentId,
+        paymentStatus,
+        preferenceId: candidatePreferenceId,
+        reason: 'Esta preferencia ya fue utilizada o cerrada. Crea una nueva preferencia para realizar otro pago.'
+      };
+    }
+
+    if (Number.isFinite(grossAmount) && grossAmount !== Number(matchedPreference.amount)) {
+      return {
+        ok: false,
+        grantedDays: 0,
+        uid: externalRef,
+        paymentId,
+        paymentStatus,
+        preferenceId: candidatePreferenceId,
+        reason: 'El importe cobrado no coincide exactamente con la preferencia de pago registrada.'
+      };
+    }
 
     if (!currency || currency !== effectivePricing.moneda) {
       return {

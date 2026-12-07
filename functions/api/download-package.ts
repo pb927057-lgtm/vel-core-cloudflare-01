@@ -6,6 +6,7 @@ import {
   createFirestoreRestClient,
   getFirebaseAdminPendingConfigResponse,
   hasFirebaseAdminCredentials,
+  isNonAnonymousFirebaseToken,
   TokenVerificationResult,
   verifyUserTokenStrict
 } from '../../cloudflare/shared/firebaseRest';
@@ -85,7 +86,10 @@ export async function handleDownloadPackage(
   const { request, env = {} } = context;
   const origin = request.headers.get('origin') ?? undefined;
   const host = getRequestHost(request);
-  const corsHeaders = buildBloggerCorsHeaders(origin, host, env);
+  const corsHeaders = {
+    ...buildBloggerCorsHeaders(origin, host, env),
+    'Referrer-Policy': 'no-referrer'
+  };
 
   if (origin && !isOriginAllowedForBlogger(origin, host, env)) {
     return jsonResponse(
@@ -138,6 +142,17 @@ export async function handleDownloadPackage(
       },
       corsHeaders
     );
+  }
+
+  if (!isNonAnonymousFirebaseToken(tokenCheck.claims)) {
+    const provider = tokenCheck.claims?.firebase?.sign_in_provider;
+    return jsonResponse(403, {
+      authorized: false,
+      code: provider && provider !== 'anonymous' ? 'EMAIL_NOT_VERIFIED' : 'ANONYMOUS_NOT_ALLOWED',
+      error: provider && provider !== 'anonymous'
+        ? 'Debes verificar tu correo electrónico antes de descargar VEL.'
+        : 'La descarga de VEL requiere una sesión comercial autenticada.'
+    }, corsHeaders);
   }
 
   const uid = tokenCheck.uid;

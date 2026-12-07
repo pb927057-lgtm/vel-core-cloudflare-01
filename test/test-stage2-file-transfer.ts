@@ -38,10 +38,14 @@ function assert(condition: boolean, label: string, detail?: string): void {
   }
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 8000, label = 'condición'): Promise<void> {
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 8000,
+  label = 'condición'
+): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    if (predicate()) return;
+    if (await predicate()) return;
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error(`Timeout (${timeoutMs}ms) esperando: ${label}`);
@@ -68,6 +72,7 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 function createMemoryUnifiedStorage(): VelUnifiedStorageAdapter & {
   items: Map<string, VelVaultItemRecord>;
   incomingChunks: Map<string, VelIncomingChunkRecord>;
+  legacyPersonalData: Map<string, string>;
 } {
   let identity: LocalDeviceIdentityRecord | null = null;
   const config = new Map<string, any>();
@@ -75,10 +80,17 @@ function createMemoryUnifiedStorage(): VelUnifiedStorageAdapter & {
   const linksMap = new Map<string, DeviceLinkRecord>();
   const items = new Map<string, VelVaultItemRecord>();
   const incomingChunks = new Map<string, VelIncomingChunkRecord>();
+  const legacyPersonalData = new Map<string, string>([
+    ['records', 'dato heredado'],
+    ['vault_files', 'archivo heredado'],
+    ['vault_chunks', 'fragmentos heredados'],
+    ['shared_inbox', 'bandeja heredada']
+  ]);
 
   return {
     items,
     incomingChunks,
+    legacyPersonalData,
     async getIdentity() {
       return identity;
     },
@@ -145,6 +157,12 @@ function createMemoryUnifiedStorage(): VelUnifiedStorageAdapter & {
         }
       }
       return deleted;
+    },
+    async clearIncomingChunks() {
+      incomingChunks.clear();
+    },
+    async clearLegacyPersonalStores() {
+      legacyPersonalData.clear();
     },
     async close() {}
   };
@@ -232,7 +250,7 @@ function makeVerifyTokenFn() {
         authenticated: true as const,
         uid,
         email: `${uid}@vel.test`,
-        claims: { firebase: { sign_in_provider: 'emailLink' } }
+        claims: { email: `${uid}@vel.test`, email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
       };
     }
     if (!raw.startsWith('valid-token-')) {
@@ -312,6 +330,32 @@ async function runTests() {
   const coreLocalStore = new VelLocalStore(coreStorage);
   const movLocalStore = new VelLocalStore(movStorage);
 
+  // Simular datos que una versión anterior dejó persistidos en MÓVIL.
+  const legacyMobileNote = await movLocalStore.saveNote(
+    'TERMINAL',
+    'Nota heredada',
+    'Este contenido debe retirarse de IndexedDB al actualizar VEL.'
+  );
+  const legacyMobileFile = await movLocalStore.saveLocalFile('TERMINAL', {
+    name: 'archivo-heredado.txt',
+    type: 'text/plain',
+    size: 18,
+    blob: new Blob(['contenido heredado'], { type: 'text/plain' })
+  });
+  const legacyIncomingCoreCopy = await movLocalStore.saveNote(
+    'CORE',
+    'Copia entrante heredada',
+    'Contenido recibido por una versión anterior en MÓVIL',
+    { syncStatus: 'synced' }
+  );
+  await movStorage.putIncomingChunk({
+    chunkKey: 'fragmento-huerfano:0',
+    itemId: 'fragmento-huerfano',
+    chunkIndex: 0,
+    data: toExactArrayBuffer(new Uint8Array([1, 2, 3, 4])),
+    updatedAt: Date.now()
+  });
+
   const coreUid = 'uid-stage2-core';
   const movUid = 'uid-stage2-mov';
   const subUid = 'sub-stage2-1';
@@ -364,13 +408,47 @@ async function runTests() {
     role: 'CORE',
     store: coreLocalStore
   });
+  // La app puede crear el gestor antes de recuperar el rol persistido.
+  // Simulamos el arranque inicial como CORE y luego la detección de MÓVIL.
   const movManager = new VelTransferManager({
     relayClient: movClient,
-    role: 'TERMINAL',
+    role: 'CORE',
     store: movLocalStore
+  });
+  let legacyCleanupNotified = false;
+  let reversePayloadRejected = false;
+  movManager.onTransferError((event) => {
+    if (event.title === 'Envío anterior') legacyCleanupNotified = true;
+    if (event.title === 'Contenido entrante rechazado') reversePayloadRejected = true;
   });
 
   try {
+    await waitFor(
+      () => movManager.getSnapshot().items.some((item) => item.id === legacyMobileNote.id),
+      3000,
+      'Carga inicial previa a resolver el rol persistido'
+    );
+    movManager.setRole('TERMINAL');
+    await waitFor(
+      async () =>
+        (await movLocalStore.getItem(legacyMobileNote.id)) === null &&
+        (await movLocalStore.getItem(legacyMobileFile.id)) === null &&
+        (await movLocalStore.getItem(legacyIncomingCoreCopy.id)) === null &&
+        movStorage.incomingChunks.size === 0 &&
+        movStorage.legacyPersonalData.size === 0 &&
+        legacyCleanupNotified &&
+        movManager.getSnapshot().items.length === 0,
+      3000,
+      'Migración elimina de IndexedDB los contenidos heredados de MÓVIL'
+    );
+    assert(
+      legacyCleanupNotified &&
+        movManager.getSnapshot().items.length === 0 &&
+        movStorage.items.size === 0 &&
+        movStorage.incomingChunks.size === 0 &&
+        movStorage.legacyPersonalData.size === 0,
+      'La migración elimina notas, archivos, copias entrantes, fragmentos y almacenes heredados de MÓVIL'
+    );
     console.log('--- 1. Conexión y emparejamiento en 1 paso (código numérico) ---');
     coreClient.connect(wssUrl);
     movClient.connect(wssUrl);
@@ -395,26 +473,65 @@ async function runTests() {
     );
     assert(true, 'Ambos teléfonos pasan a LINKED y se ven en línea');
 
-    console.log('\n--- 2. Envío de nota: copia en ambos teléfonos y borrado independiente ---');
+    console.log('\n--- 2. MÓVIL rechaza cualquier contenido entrante desde Relay ---');
+    const reverseNoteRoute = await coreClient.sendRelayPayload({
+      kind: 'note',
+      itemId: 'CORE-TO-MOVIL-NOTE',
+      title: 'No debe llegar a MÓVIL',
+      textContent: 'Contenido privado de prueba',
+      createdAt: Date.now()
+    });
+    const reverseFileStartRoute = await coreClient.sendRelayPayload({
+      kind: 'file_start',
+      itemId: 'CORE-TO-MOVIL-FILE',
+      fileKind: 'file',
+      title: 'no-debe-guardarse.txt',
+      mimeType: 'text/plain',
+      sizeBytes: 4,
+      totalChunks: 1,
+      sha256Hex: 'a'.repeat(64),
+      createdAt: Date.now()
+    });
+    const reverseFileChunkRoute = await coreClient.sendRelayPayload({
+      kind: 'file_chunk',
+      itemId: 'CORE-TO-MOVIL-FILE',
+      chunkIndex: 0,
+      totalChunks: 1,
+      dataBase64: Buffer.from('test').toString('base64')
+    });
+    await waitFor(
+      () => reversePayloadRejected,
+      3000,
+      'MÓVIL rechaza contenido entrante'
+    );
+    assert(
+      reverseNoteRoute.routed &&
+        reverseFileStartRoute.routed &&
+        reverseFileChunkRoute.routed &&
+        movStorage.items.size === 0 &&
+        movStorage.incomingChunks.size === 0 &&
+        movManager.getSnapshot().items.length === 0,
+      'Aunque el Relay enrute una nota y fragmentos hacia MÓVIL, no se guardan en IndexedDB ni RAM como contenido recibido'
+    );
+
+    console.log('\n--- 3. Envío de nota: custodia final exclusiva en CORE ---');
     await movManager.addNote('Clave WiFi casa', 'Red: CasaVel_5G / Clave: 99887766');
 
     await waitFor(
-      () =>
-        coreManager.getSnapshot().items.some((i) => i.title === 'Clave WiFi casa') &&
-        movManager.getSnapshot().items.some((i) => i.title === 'Clave WiFi casa' && i.syncStatus === 'synced'),
+      () => coreManager.getSnapshot().items.some((i) => i.title === 'Clave WiFi casa'),
       4000,
-      'Nota sincronizada en ambos teléfonos'
+      'Nota confirmada y guardada en CORE'
     );
 
-    const movNoteSummary = movManager.getSnapshot().items.find((i) => i.title === 'Clave WiFi casa')!;
-    const coreNoteRecord = await coreLocalStore.getItem(movNoteSummary.id);
+    const coreNoteSummary = coreManager.getSnapshot().items.find((i) => i.title === 'Clave WiFi casa')!;
+    const coreNoteRecord = await coreLocalStore.getItem(coreNoteSummary.id);
     assert(
-      movNoteSummary.syncStatus === 'synced' &&
-        coreNoteRecord?.textContent === 'Red: CasaVel_5G / Clave: 99887766',
-      'Nota conservada en MÓVIL como synced y copiada en CORE'
+      coreNoteRecord?.textContent === 'Red: CasaVel_5G / Clave: 99887766' &&
+        (await movLocalStore.getItem(coreNoteSummary.id)) === null,
+      'CORE conserva la nota y MÓVIL elimina su copia temporal tras la confirmación'
     );
 
-    console.log('\n--- 3. Envío de archivo multi-fragmento (>300 KB) ---');
+    console.log('\n--- 4. Envío de archivo multi-fragmento (>300 KB) ---');
     const binaryPayload = makePatternBytes(VEL_CHUNK_SIZE_BYTES * 2 + 45_123, 123);
     await movManager.addFiles([
       {
@@ -426,37 +543,32 @@ async function runTests() {
     ]);
 
     await waitFor(
-      () =>
-        coreManager.getSnapshot().items.some((i) => i.title === 'foto-vacaciones.jpg') &&
-        movManager.getSnapshot().items.some((i) => i.title === 'foto-vacaciones.jpg' && i.syncStatus === 'synced'),
+      () => coreManager.getSnapshot().items.some((i) => i.title === 'foto-vacaciones.jpg'),
       6000,
-      'Archivo multi-fragmento copiado en CORE'
+      'Archivo multi-fragmento confirmado y copiado en CORE'
     );
 
-    const movPhotoSummary = movManager.getSnapshot().items.find((i) => i.title === 'foto-vacaciones.jpg')!;
-    const corePhotoRecord = await coreLocalStore.getItem(movPhotoSummary.id);
+    const corePhotoSummary = coreManager.getSnapshot().items.find((i) => i.title === 'foto-vacaciones.jpg')!;
+    const corePhotoRecord = await coreLocalStore.getItem(corePhotoSummary.id);
     const corePhotoBytes = new Uint8Array(await corePhotoRecord!.blob!.arrayBuffer());
     assert(
       bytesEqual(corePhotoBytes, binaryPayload) &&
-        (await movLocalStore.getItem(movPhotoSummary.id)) !== null,
-      'CORE reconstruye archivo bit a bit y MÓVIL conserva su copia local'
+        (await movLocalStore.getItem(corePhotoSummary.id)) === null,
+      'CORE reconstruye el archivo bit a bit y MÓVIL elimina su copia temporal tras el ACK'
     );
 
-    // Usuario borra del MÓVIL -> CORE conserva intacto
-    await movManager.deleteFromThisPhone(movPhotoSummary.id);
-    assert(
-      (await movLocalStore.getItem(movPhotoSummary.id)) === null &&
-        (await coreLocalStore.getItem(movPhotoSummary.id)) !== null,
-      'Borrar de este móvil elimina solo en MÓVIL y deja intacta la copia en VEL CORE'
-    );
-
-    console.log('\n--- 4. Guardado offline en MÓVIL, conservación local al volver CORE y reintento manual ---');
+    console.log('\n--- 5. Sin conexión: no guardar contenido ni crear cola persistente ---');
     coreClient.disconnect();
     await waitFor(() => !movClient.getSnapshot().peerOnline, 3000, 'MÓVIL detecta CORE offline');
 
-    await movManager.addNote('Nota offline', 'Escrita sin conexión con CORE');
+    let offlineNoteRejected = false;
+    try {
+      await movManager.addNote('Nota offline', 'Escrita sin conexión con CORE');
+    } catch {
+      offlineNoteRejected = true;
+    }
     const offlineBytes = makePatternBytes(70_000, 321);
-    await movManager.addFiles([
+    const offlineFileResult = await movManager.addFiles([
       {
         name: 'documento.pdf',
         type: 'application/pdf',
@@ -464,14 +576,12 @@ async function runTests() {
         blob: new Blob([toExactArrayBuffer(offlineBytes)], { type: 'application/pdf' })
       }
     ]);
-
-    const pendingItems = movManager.getSnapshot().items.filter((i) => i.syncStatus === 'pending');
     assert(
-      pendingItems.length === 2,
-      'Los elementos guardados con CORE offline permanecen seguros en MÓVIL como pending'
+      offlineNoteRejected && offlineFileResult.saved === 0 && offlineFileResult.errors.length === 1 &&
+        movManager.getSnapshot().items.length === 0,
+      'Sin CORE en línea, MÓVIL rechaza notas y archivos sin conservar contenido'
     );
 
-    // Reconectar CORE -> NO debe auto-enviar elementos pendientes hasta que el usuario toque Reintentar
     coreClient.connect(wssUrl);
     await waitFor(
       () => movClient.getState() === 'LINKED' && movClient.getSnapshot().peerOnline,
@@ -482,22 +592,20 @@ async function runTests() {
     assert(
       !coreManager.getSnapshot().items.some((i) => i.title === 'Nota offline') &&
         !coreManager.getSnapshot().items.some((i) => i.title === 'documento.pdf') &&
-        movManager.getSnapshot().items.filter((i) => i.syncStatus === 'pending').length === 2,
-      'Al volver la conexión NO se envían automáticamente los elementos pendientes'
+        movManager.getSnapshot().items.length === 0,
+      'Al reconectar no existe una cola pendiente ni se envían datos automáticamente'
     );
 
-    for (const p of pendingItems) {
-      await movManager.retryItem(p.id);
-    }
+    await movManager.addNote('Nota tras reconexión', 'Enviada solo cuando CORE está en línea');
     await waitFor(
-      () =>
-        coreManager.getSnapshot().items.some((i) => i.title === 'Nota offline') &&
-        coreManager.getSnapshot().items.some((i) => i.title === 'documento.pdf') &&
-        movManager.getSnapshot().items.every((i) => i.syncStatus === 'synced'),
-      6000,
-      'Envío tras acción explícita Reintentar'
+      () => coreManager.getSnapshot().items.some((i) => i.title === 'Nota tras reconexión'),
+      4000,
+      'El usuario vuelve a capturar la nota con CORE conectado'
     );
-    assert(true, 'Cola pendiente enviada únicamente tras pulsar Reintentar al reconectarse VEL CORE');
+    assert(
+      movManager.getSnapshot().items.length === 0,
+      'La nueva nota queda en CORE y no permanece almacenada en MÓVIL'
+    );
 
     // Verificar cero datos de archivos/notas en Firestore o disco del Relay
     const cloudDump = JSON.stringify({

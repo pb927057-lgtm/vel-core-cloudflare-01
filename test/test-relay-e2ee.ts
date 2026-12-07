@@ -175,7 +175,7 @@ function makeVerifyTokenFn() {
         authenticated: true as const,
         uid,
         email: `${uid}@vel.test`,
-        claims: { firebase: { sign_in_provider: 'emailLink' } }
+        claims: { email: `${uid}@vel.test`, email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
       };
     }
     if (!raw.startsWith('valid-token-')) {

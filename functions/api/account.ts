@@ -245,9 +245,14 @@ export async function handleAccountRequest(
       403,
       {
         success: false,
-        code: 'ANONYMOUS_NOT_ALLOWED',
+        code:
+          tokenCheck.claims?.firebase?.sign_in_provider && tokenCheck.claims.firebase.sign_in_provider !== 'anonymous'
+            ? 'EMAIL_NOT_VERIFIED'
+            : 'ANONYMOUS_NOT_ALLOWED',
         error:
-          'Las operaciones de cuenta VEL requieren una sesión autenticada con correo electrónico (no anónima).'
+          tokenCheck.claims?.firebase?.sign_in_provider && tokenCheck.claims.firebase.sign_in_provider !== 'anonymous'
+            ? 'Debes verificar tu correo electrónico mediante el enlace enviado antes de operar con tu cuenta VEL.'
+            : 'Las operaciones de cuenta VEL requieren una sesión autenticada con correo electrónico (no anónima).'
       },
       corsHeaders
     );
@@ -286,6 +291,10 @@ export async function handleAccountRequest(
           : Promise.resolve(false)
       ]);
 
+      if (subscriber && store.deleteLegacyAccountEmails) {
+        await store.deleteLegacyAccountEmails(tokenCheck.uid);
+      }
+
       const evaluation = evaluateSubscriberAccess(subscriber, now);
       if (
         subscriber &&
@@ -309,7 +318,7 @@ export async function handleAccountRequest(
           account: subscriber
             ? {
                 uid: subscriber.uid,
-                email: subscriber.email,
+                email: tokenCheck.email || '',
                 estado: evaluation.estado,
                 plan: subscriber.plan,
                 venceEl: subscriber.venceEl,
@@ -366,7 +375,7 @@ export async function handleAccountRequest(
         store,
         {
           uid: tokenCheck.uid,
-          email: tokenCheck.email || String(body.email || '')
+          email: tokenCheck.email || ''
         },
         now
       );
@@ -404,7 +413,7 @@ export async function handleAccountRequest(
           alreadyExisted: Boolean(outcome.alreadyExisted),
           account: {
             uid: outcome.subscriber.uid,
-            email: outcome.subscriber.email,
+            email: tokenCheck.email || '',
             estado: evaluation.estado,
             plan: outcome.subscriber.plan,
             venceEl: outcome.subscriber.venceEl,
