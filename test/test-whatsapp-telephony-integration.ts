@@ -818,7 +818,7 @@ async function main() {
   await runCheck('6-7. Service Worker (public/sw.js) intercepta POST /share-target, valida límites, cierra IDB y no usa CacheStorage', async () => {
     const swPath = path.join(rootDir, 'public', 'sw.js');
     const swCode = fs.readFileSync(swPath, 'utf8');
-    assert.match(swCode, /const CACHE_NAME = 'vel-static-cache-v\\d+'/);
+    assert.match(swCode, /const CACHE_NAME = 'vel-static-cache-v\d+'/);
 
     const harness = createIndexedDbV4ToV5Harness();
     const listeners = new Map<string, (ev: any) => void>();
@@ -1177,6 +1177,18 @@ async function main() {
       getFreshToken: async () => `valid-token-${movUid}`,
       fetchFn: fetchAdapter
     });
+
+    // En este test aislado se simula el vínculo comercial ya confirmado en Firestore.
+    // Se asegura que ambos dispositivos lean el mismo suscriptor activo al autenticarse.
+    for (const storage of [coreStorage, movStorage]) {
+      const localIdentity = await storage.getIdentity();
+      if (localIdentity?.deviceId) {
+        await dbMemory.store.runTransaction(async (ctx) => {
+          const device = await ctx.getDevice(localIdentity.deviceId);
+          if (device) ctx.updateDevice(localIdentity.deviceId, { subscriptionUid: subUid });
+        });
+      }
+    }
 
     const coreClient = new VelRelayClient({
       storage: coreStorage,
