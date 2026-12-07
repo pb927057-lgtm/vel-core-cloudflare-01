@@ -1147,6 +1147,23 @@ async function main() {
     assert.equal(untrackedPayment.ok, false);
     assert.equal(paymentsMap.has('PAY_UNTRACKED'), false);
 
+    // Una preferencia ya pagada no puede acreditar un segundo ID de pago.
+    const secondPaymentForSamePreference = await processVerifiedPaymentAtomic(
+      store as any,
+      {
+        id: 'PAY_SECOND_FOR_PREF',
+        status: 'approved',
+        external_reference: 'USR_PAY_1',
+        transaction_amount: 4500,
+        currency_id: 'ARS',
+        metadata: { circuito: 'checkout_pro', preference_id: 'PREF_1' }
+      },
+      { monto: 4500, moneda: 'ARS', periodicidad: 'mensual', actualizadoEl: '2026-11-01T00:00:00.000Z' },
+      now
+    );
+    assert.equal(secondPaymentForSamePreference.ok, false);
+    assert.equal(paymentsMap.has('PAY_SECOND_FOR_PREF'), false);
+
     const dup = await handlePaymentWebhook({ request: makeReq(), env }, deps);
     assert.equal(dup.status, 200);
     const dupBody = await dup.json();
