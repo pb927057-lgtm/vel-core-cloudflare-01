@@ -48,6 +48,8 @@ jobs:
         run: npx tsx test/test-cloudflare-functions.ts
       - name: CORE-only file transfer tests
         run: npx tsx test/test-stage2-file-transfer.ts
+      - name: Camera capture and MÓVIL no-persistence tests
+        run: npx tsx test/test-camera-capture.ts
       - name: WhatsApp, Android Share Target and telephony integration tests
         run: npx tsx test/test-whatsapp-telephony-integration.ts
       - name: Offline and reconnection tests
