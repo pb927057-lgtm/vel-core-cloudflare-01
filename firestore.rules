@@ -49,6 +49,7 @@ service cloud.firestore {
       // La ficha inicial admite exactamente cinco campos y no puede activar una suscripción.
       allow create: if request.auth != null
                     && request.auth.token.firebase.sign_in_provider != 'anonymous'
+                    && request.auth.token.email_verified == true
                     && request.auth.uid == uid
                     && request.resource.data.keys().hasOnly(['uid', 'estado', 'plan', 'fechaAlta', 'venceEl'])
                     && request.resource.data.keys().hasAll(['uid', 'estado', 'plan', 'fechaAlta', 'venceEl'])
@@ -68,6 +69,7 @@ service cloud.firestore {
         allow list: if request.auth != null && request.auth.uid == uid;
         allow create: if request.auth != null
                       && request.auth.token.firebase.sign_in_provider != 'anonymous'
+                      && request.auth.token.email_verified == true
                       && request.auth.uid == uid
                       && versionId == '1.2'
                       && request.resource.data.keys().hasOnly(['uid', 'versionContrato', 'urlContrato', 'aceptado', 'fechaAceptacion'])
@@ -88,6 +90,7 @@ service cloud.firestore {
       allow list: if false;
       allow create: if request.auth != null
                     && request.auth.token.firebase.sign_in_provider != 'anonymous'
+                    && request.auth.token.email_verified == true
                     && request.auth.uid == uid
                     && request.resource.data.keys().hasOnly(['uid', 'versionContrato', 'urlContrato', 'aceptado', 'fechaAceptacion'])
                     && request.resource.data.keys().hasAll(['uid', 'versionContrato', 'urlContrato', 'aceptado', 'fechaAceptacion'])
