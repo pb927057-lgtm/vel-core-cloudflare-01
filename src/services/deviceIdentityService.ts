@@ -1066,6 +1066,9 @@ export async function bindCommercialAccountToDevice(
       updatedAt: new Date().toISOString()
     };
     await storage.saveIdentity(updated);
+    if (updated.subscriptionUid && typeof storage.deleteConfig === 'function') {
+      await storage.deleteConfig(SUBSCRIPTION_PASS_CONFIG_KEY).catch(() => {});
+    }
 
     return {
       success: true,
