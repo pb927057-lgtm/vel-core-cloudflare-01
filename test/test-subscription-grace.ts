@@ -3,6 +3,7 @@ import {
   GRACE_PERIOD_MS
 } from '../cloudflare/shared/subscriptionAccess';
 import { calculateThirtyDayRenewal, THIRTY_DAYS_MS } from '../cloudflare/shared/paymentRenewalService';
+import { evaluateSubscriberAccess as evaluateRelaySubscriberAccess } from '../server-vel-repo/shared/subscriptionAccess';
 import type { SuscriptorAdminRecord } from '../cloudflare/shared/types';
 
 function assert(condition: boolean, message: string): void {
@@ -21,7 +22,8 @@ const subscriber: SuscriptorAdminRecord = {
   fechaInicioGracia: null
 };
 
-assert(GRACE_PERIOD_MS === 10 * 24 * 60 * 60 * 1000, 'La tolerancia comercial es de exactamente 10 días');
+assert(GRACE_PERIOD_MS === 10 * 24 * 60 * 60 * 1000, 'La tolerancia comercial de Cloudflare es de exactamente 10 días');
+assert(evaluateRelaySubscriberAccess(subscriber, new Date(expiry.getTime() + 9 * 24 * 60 * 60 * 1000)).active, 'El Relay mantiene activo el servicio durante la tolerancia de 10 días');
 
 const day9 = new Date(expiry.getTime() + 9 * 24 * 60 * 60 * 1000);
 const accessDay9 = evaluateSubscriberAccess(subscriber, day9);
