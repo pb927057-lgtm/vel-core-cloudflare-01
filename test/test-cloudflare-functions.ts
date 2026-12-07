@@ -1321,6 +1321,7 @@ async function main() {
       }
     );
     assert.equal(dlRes.status, 302);
+    assert.equal(dlRes.headers.get('referrer-policy'), 'no-referrer');
     const location = dlRes.headers.get('location') || '';
     assert.ok(location.startsWith('https://proyecto-vel.pages.dev/?vel_pass='));
   });
