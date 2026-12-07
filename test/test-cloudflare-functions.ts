@@ -843,6 +843,29 @@ async function main() {
     assert.equal(verRes.status, 200);
     assert.equal((await verRes.json()).valid, true);
 
+    // Un CORE no puede revocar un terminal ajeno indicando un ID arbitrario.
+    const foreignRevRes = await handleRevokeDevice(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/revoke-device', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            coreDeviceId: 'VEL-CORE-AABBCCDDEEFF',
+            targetTerminalId: 'VEL-MOV-999988887777'
+          })
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({ authenticated: true, uid: 'AUTH_CORE_UID', email: '', claims: {} }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store,
+        nowProvider: () => now
+      }
+    );
+    assert.equal(foreignRevRes.status, 403);
+    assert.equal((await foreignRevRes.json()).code, 'PEER_MISMATCH');
+
     // revoke-device revoca TERMINAL pero preserva CORE
     const revRes = await handleRevokeDevice(
       {
