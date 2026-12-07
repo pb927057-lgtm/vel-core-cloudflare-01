@@ -881,6 +881,24 @@ async function main() {
     );
     assert.equal(deniedAdmin.status, 403);
 
+    const unverifiedAdmin = await handleAdminPricing(
+      { request: new Request('https://proyecto-vel.pages.dev/api/admin-pricing'), env: {} },
+      {
+        verifyToken: async () => ({
+          uid: 'adm-unverified',
+          email: 'admin@vel.com',
+          claims: {
+            email: 'admin@vel.com',
+            email_verified: false,
+            firebase: { sign_in_provider: 'emailLink' },
+            admin: true
+          }
+        })
+      }
+    );
+    assert.equal(unverifiedAdmin.status, 403);
+    assert.equal((await unverifiedAdmin.json()).code, 'EMAIL_NOT_VERIFIED');
+
     const initAdmin = await handleAdminPricing(
       {
         request: new Request('https://proyecto-vel.pages.dev/api/admin-pricing', {
@@ -891,7 +909,7 @@ async function main() {
         env: {}
       },
       {
-        verifyToken: async () => ({ uid: 'adm1', email: 'admin@vel.com', claims: { admin: true } }),
+        verifyToken: async () => ({ uid: 'adm1', email: 'admin@vel.com', claims: { email: 'admin@vel.com', email_verified: true, firebase: { sign_in_provider: 'emailLink' }, admin: true } }),
         initPricing: async (monto, moneda, adminEmail) => ({
           created: true,
           alreadyInitialized: false,
