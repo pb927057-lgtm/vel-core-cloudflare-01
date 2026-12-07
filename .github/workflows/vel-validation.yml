@@ -27,7 +27,7 @@ jobs:
         continue-on-error: true
         run: |
           npm audit --json > /tmp/vel-npm-audit.json || true
-          node -e "const a = require('/tmp/vel-npm-audit.json'); const v = a.metadata?.vulnerabilities || {}; console.log('NPM AUDIT:', JSON.stringify(v)); for (const [name, item] of Object.entries(a.vulnerabilities || {})) console.log(name + ': ' + item.severity + ', fixAvailable=' + JSON.stringify(item.fixAvailable));"
+          node -e "const a = require('/tmp/vel-npm-audit.json'); const v = a.metadata?.vulnerabilities || {}; console.log('NPM AUDIT:', JSON.stringify(v)); for (const [name, item] of Object.entries(a.vulnerabilities || {})) { const via = (item.via || []).map(x => typeof x === 'string' ? x : {title:x.title, url:x.url, range:x.range, severity:x.severity, cwe:x.cwe}); console.log(name + ': severity=' + item.severity + ', range=' + item.range + ', via=' + JSON.stringify(via) + ', effects=' + JSON.stringify(item.effects) + ', fixAvailable=' + JSON.stringify(item.fixAvailable)); }"
       - name: Production build
         run: npm run build
       - name: TypeScript check
