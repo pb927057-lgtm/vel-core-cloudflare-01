@@ -55,10 +55,10 @@ async function runCommercialTests() {
   assert(!externalReference.includes('@'), 'La referencia no depende de correo electrónico modificable');
 
   // ------------------------------------------------------------------
-  // 3. Prueba de Período de Gracia (7 días de tolerancia)
+  // 3. Prueba de Período de Tolerancia (10 días)
   // ------------------------------------------------------------------
-  console.log('\n--- 3. Lógica del Período de Gracia (7 Días) ---');
-  const GRACE_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
+  console.log('\n--- 3. Lógica del Período de Tolerancia (10 Días) ---');
+  const GRACE_PERIOD_MS = 10 * 24 * 60 * 60 * 1000;
 
   // Caso A: Inicio de período de gracia (hoy)
   const fechaInicioGraciaHoy = new Date();
@@ -66,17 +66,17 @@ async function runCommercialTests() {
   const estadoHoy = tiempoTranscurridoHoy >= GRACE_PERIOD_MS ? 'suspendido' : 'en_gracia';
   assert(estadoHoy === 'en_gracia', 'Día 1 sin pago: estado en_gracia (servicio permanece habilitado)');
 
-  // Caso B: Día 6 (dentro del período de gracia)
-  const fechaInicioGraciaDia6 = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000);
+  // Caso B: Día 9 (dentro del período de tolerancia)
+  const fechaInicioGraciaDia6 = new Date(Date.now() - 9 * 24 * 60 * 60 * 1000);
   const tiempoDia6 = Date.now() - fechaInicioGraciaDia6.getTime();
   const estadoDia6 = tiempoDia6 >= GRACE_PERIOD_MS ? 'suspendido' : 'en_gracia';
-  assert(estadoDia6 === 'en_gracia', 'Día 6 sin pago: servicio continúa en período de gracia con aviso');
+  assert(estadoDia6 === 'en_gracia', 'Día 9 sin pago: servicio continúa en período de tolerancia con aviso');
 
-  // Caso C: Día 8 (expirado período de gracia sin pago regularizado)
-  const fechaInicioGraciaDia8 = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  // Caso C: Día 11 (expirado período de tolerancia sin pago regularizado)
+  const fechaInicioGraciaDia8 = new Date(Date.now() - 11 * 24 * 60 * 60 * 1000);
   const tiempoDia8 = Date.now() - fechaInicioGraciaDia8.getTime();
   const estadoDia8 = tiempoDia8 >= GRACE_PERIOD_MS ? 'suspendido' : 'en_gracia';
-  assert(estadoDia8 === 'suspendido', 'Día 8 sin pago: suspensión automática comercial');
+  assert(estadoDia8 === 'suspendido', 'Día 11 sin pago: suspensión automática comercial');
 
   // Caso D: Regularización y reactivación
   let estadoTrasPago = estadoDia8;
