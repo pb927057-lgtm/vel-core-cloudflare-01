@@ -464,7 +464,7 @@ async function runAllRelayTests() {
     if (!blockedAfterRestart) throw new Error('Terminal revocado no fue bloqueado tras reinicio');
     await server2.stop();
 
-    console.log('\n[PRUEBA 6] Pausa automática al vencer suscripción mensual y reactivación sin re-emparejar...');
+    console.log('\n[PRUEBA 6] Pausa automática tras los 10 días de tolerancia y reactivación sin re-emparejar...');
     const subDb = createMemoryDeviceStore();
     const subUid = 'sub-relay-life-1';
     subDb.subscribers.set(subUid, {
@@ -473,8 +473,9 @@ async function runAllRelayTests() {
       estado: 'vencido',
       plan: 'Suscripción mensual VEL',
       modalidadComercial: 'manual_30d',
-      fechaAlta: new Date(Date.now() - 31 * 86_400_000).toISOString(),
-      venceEl: new Date(Date.now() - 86_400_000).toISOString()
+      fechaAlta: new Date(Date.now() - 41 * 86_400_000).toISOString(),
+      // La prueba debe bloquear solo después de superar los 10 días de tolerancia de VEL.
+      venceEl: new Date(Date.now() - 11 * 86_400_000).toISOString()
     });
 
     const coreSubMat = await generateDeviceCryptoMaterial('CORE');
@@ -646,7 +647,7 @@ async function runAllRelayTests() {
     if (fs.existsSync(testDataDir)) {
       fs.rmSync(testDataDir, { recursive: true, force: true });
     }
-    console.log(' -> PASÓ: Suscripción vencida pausa Relay sin revocar y se reactiva al renovar.');
+    console.log(' -> PASÓ: Tras superar los 10 días de tolerancia, Relay pausa sin revocar y se reactiva al renovar.');
 
     await runPairingConcurrencyTests(testDataDir, verifyToken, validHeaders);
 
