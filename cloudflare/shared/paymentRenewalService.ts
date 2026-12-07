@@ -1,4 +1,5 @@
 import type { FirestoreRestClient } from './firebaseRest';
+import { GRACE_PERIOD_MS } from './subscriptionAccess';
 import type {
   PagoProcesadoRecord,
   PreferenciaPagoRecord,
@@ -105,7 +106,7 @@ export function calculateThirtyDayRenewal(
   const nowMs = now.getTime();
   if (currentVenceEl) {
     const parsedMs = Date.parse(currentVenceEl);
-    if (!Number.isNaN(parsedMs) && parsedMs > nowMs) {
+    if (!Number.isNaN(parsedMs) && parsedMs + GRACE_PERIOD_MS > nowMs) {
       return {
         newVenceEl: new Date(parsedMs + THIRTY_DAYS_MS).toISOString(),
         baseUsed: 'vigente'
