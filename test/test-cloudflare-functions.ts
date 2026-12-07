@@ -11,7 +11,7 @@ import {
   createFirestoreRestDeviceStore,
   DeviceTransactionStore
 } from '../cloudflare/shared/deviceAuthService';
-import { createFirestoreRestPaymentStore } from '../cloudflare/shared/paymentRenewalService';
+import { createFirestoreRestPaymentStore, processVerifiedPaymentAtomic } from '../cloudflare/shared/paymentRenewalService';
 import { verifyMpWebhookSignature } from '../cloudflare/shared/mercadopago';
 import {
   createSubscriptionPass,
