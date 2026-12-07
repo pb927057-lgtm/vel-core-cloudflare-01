@@ -3,6 +3,8 @@ import {
   clearFirebaseJwksCacheForTests,
   clearOAuthTokenCacheForTests,
   FirestoreRestClient,
+  isNonAnonymousFirebaseToken,
+  isUserAdmin,
   normalizePemPrivateKey,
   verifyUserTokenStrict
 } from '../cloudflare/shared/firebaseRest';
@@ -899,6 +901,15 @@ async function main() {
     assert.equal(unverifiedAdmin.status, 403);
     assert.equal((await unverifiedAdmin.json()).code, 'EMAIL_NOT_VERIFIED');
 
+    const validAdminClaims = {
+      email: 'admin@vel.com',
+      email_verified: true,
+      firebase: { sign_in_provider: 'emailLink' },
+      admin: true
+    };
+    assert.equal(isNonAnonymousFirebaseToken(validAdminClaims), true);
+    assert.equal(isUserAdmin('admin@vel.com', validAdminClaims), true);
+
     const initAdmin = await handleAdminPricing(
       {
         request: new Request('https://proyecto-vel.pages.dev/api/admin-pricing', {
@@ -917,7 +928,7 @@ async function main() {
         })
       }
     );
-    assert.equal(initAdmin.status, 201);
+    assert.equal(initAdmin.status, 201, JSON.stringify(await initAdmin.clone().json()));
   });
 
   await runCheck('7. /api/create-preference usa /api/payment-webhook en Cloudflare y CORS estricto de Blogger', async () => {
