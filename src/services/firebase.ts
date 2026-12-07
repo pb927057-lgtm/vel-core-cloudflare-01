@@ -171,6 +171,10 @@ export async function sendPasswordlessSignInLink(email: string, continueUrl?: st
       ? `${window.location.origin}${window.location.pathname}`
       : (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_APP_BASE_URL) || '/');
 
+  // Firebase localiza el correo de acceso según el idioma configurado en Auth.
+  // Se fija español antes de cada envío para evitar enlaces y plantillas en inglés.
+  auth.languageCode = 'es';
+
   await sendSignInLinkToEmail(auth, cleanEmail, {
     url: targetUrl,
     handleCodeInApp: true
