@@ -999,6 +999,43 @@ export async function revokeDeviceAuthorizationAtomic(
     const existingAuth = linkIdToRevoke ? await ctx.getAuthorizationByLink(linkIdToRevoke) : null;
 
     if (terminal && terminal.authUid && terminal.status !== 'revoked') {
+      ctx.updateDevice(terminal.deviceId, {
+        status: 'revoked',
+        activeLinkId: null,
+        pairedPeerDeviceId: null,
+        revokedAt: nowIso,
+        revokedReason: revReason,
+        updatedAt: nowIso
+      });
+    } else if (terminal && (terminal.activeLinkId || terminal.pairedPeerDeviceId)) {
+      ctx.updateDevice(terminal.deviceId, {
+        status: 'revoked',
+        activeLinkId: null,
+        pairedPeerDeviceId: null,
+        revokedAt: terminal.revokedAt || nowIso,
+        revokedReason: terminal.revokedReason || revReason,
+        updatedAt: nowIso
+      });
+    }
+
+    if (linkIdToRevoke && existingLink) {
+      ctx.updateLink?.(linkIdToRevoke, {
+        status: 'revoked',
+        revokedAt: nowIso,
+        revokedByDeviceId: coreDeviceId,
+        revocationReason: revReason
+      });
+    }
+    if (linkIdToRevoke && existingAuth) {
+      ctx.updateAuthorization?.(linkIdToRevoke, {
+        status: 'revoked',
+        revokedAt: nowIso,
+        revokedByDeviceId: coreDeviceId,
+        lastActivityAt: nowIso
+      });
+    }
+
+    const corePatch: Partial<DeviceRecord> = {
       status: core.status === 'revoked' ? 'revoked' : 'registered',
       activeLinkId: null,
       pairedPeerDeviceId: null,
