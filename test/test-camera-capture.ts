@@ -252,7 +252,7 @@ async function runTests() {
     'Mensaje claro cuando Android interrumpe al cambiar de app o bloquear'
   );
 
-  // 9. Integración directa con VelTransferManager.addFiles() -> VelLocalStore (sin pasar por galería)
+  // 9. Privacidad de VEL MÓVIL: si no hay enlace inmediato, no persiste ni encola capturas
   const memStorage = createMemoryStorage();
   const localStore = new VelLocalStore(memStorage);
   const relayClient = new VelRelayClient({ storage: memStorage });
@@ -283,26 +283,18 @@ async function runTests() {
   ]);
 
   assert(
-    addResult.errors.length === 0 && addResult.saved === 2,
-    'addFiles() acepta foto y vídeo capturados sin errores'
+    addResult.saved === 0 && addResult.errors.length === 2,
+    'MÓVIL rechaza fotos y vídeos cuando no puede enviarlos inmediatamente al CORE'
   );
   assert(
-    memStorage.items.size === 2,
-    'Ambos archivos capturados quedaron persistidos en vel_items (almacenamiento VEL)'
-  );
-
-  const storedItems = await localStore.listItems();
-  const storedPhoto = storedItems.find((i) => i.title === photoName);
-  const storedVideo = storedItems.find((i) => i.title === videoWebmName);
-
-  assert(
-    Boolean(storedPhoto && storedPhoto.kind === 'photo' && storedPhoto.syncStatus === 'pending'),
-    'La fotografía capturada quedó guardada como kind=photo y syncStatus=pending para envío al CORE'
+    addResult.errors.every((error) => error.includes('no se guardó en MÓVIL')),
+    'El aviso informa que la captura no se conserva en MÓVIL'
   );
   assert(
-    Boolean(storedVideo && storedVideo.kind === 'video' && storedVideo.syncStatus === 'pending'),
-    'El vídeo capturado quedó guardado como kind=video y syncStatus=pending para envío al CORE'
+    memStorage.items.size === 0 && (await localStore.listItems()).length === 0,
+    'Sin conexión inmediata, las capturas no quedan persistidas ni encoladas en el teléfono'
   );
+  transferManager.dispose();
 
   console.log(`\nResumen test-camera-capture: ${passed} passed, ${failed} failed\n`);
   if (failed > 0) {
