@@ -1192,8 +1192,11 @@ export function createFirestoreRestClient(
 export function isNonAnonymousFirebaseToken(claims?: Record<string, any> | null): boolean {
   if (!claims || typeof claims !== 'object') return false;
   const provider = claims?.firebase?.sign_in_provider;
-  if (provider === 'anonymous') return false;
-  return true;
+  if (typeof provider !== 'string' || !provider.trim() || provider === 'anonymous') return false;
+  // Cuenta comercial: solo se admite una identidad cuyo correo haya sido
+  // verificado por Firebase Authentication (por ejemplo, Email Link).
+  const email = typeof claims.email === 'string' ? claims.email.trim() : '';
+  return claims.email_verified === true && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);
 }
 
 export async function deleteFirebaseAuthUser(
