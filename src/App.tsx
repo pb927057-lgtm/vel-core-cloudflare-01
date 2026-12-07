@@ -15,6 +15,7 @@ import {
   Phone,
   Plus,
   RefreshCw,
+  Share2,
   Settings,
   Shield,
   Smartphone,
@@ -34,7 +35,6 @@ import {
   VelVaultItemSummary
 } from './contracts/velContracts';
 import { formatBytesHuman } from './db/velLocalStore';
-import { velDb } from './db/db';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import {
   bindCommercialAccountToDevice,
@@ -73,6 +73,13 @@ import {
 } from './services/relayClient';
 import { TransferManagerSnapshot, VelTransferManager } from './services/transferManager';
 import { CapturedVelFile } from './services/cameraCapture';
+import {
+  commitSharedInboxBatch,
+  describeShareErrorCode,
+  discardSharedInboxBatch,
+  inspectPendingSharedInbox,
+  PreparedSharedBatch
+} from './services/shareTargetBridge';
 import { CallRecordModal, CallRecordSavePayload } from './components/CallRecordModal';
 import { CameraCaptureModal, CameraConfirmSaveResult } from './components/CameraCaptureModal';
 import { ItemPreviewModal } from './components/ItemPreviewModal';
@@ -184,6 +191,8 @@ export function App() {
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [pendingSharedBatch, setPendingSharedBatch] = useState<PreparedSharedBatch | null>(null);
+  const [isProcessingSharedBatch, setIsProcessingSharedBatch] = useState(false);
   const [sessionSubStatus, setSessionSubStatus] = useState<SubscriptionRuntimeStatus | null>(null);
   const [commercialUser, setCommercialUser] = useState<User | null>(() => auth.currentUser);
   const [commercialAccount, setCommercialAccount] = useState<CommercialAccountSnapshot | null>(null);
@@ -269,22 +278,42 @@ export function App() {
     const currentParams =
       typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
     const rawVelPass = currentParams ? currentParams.get('vel_pass') : null;
+    const rawShareError = currentParams ? currentParams.get('vel_share_error') : null;
 
     if (
       typeof window !== 'undefined' &&
       (window.location.search.includes('pago_retorno=') ||
-        window.location.search.includes('vel_pass='))
+        window.location.search.includes('vel_pass=') ||
+        window.location.search.includes('vel_shared=') ||
+        window.location.search.includes('vel_share_error='))
     ) {
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete('pago_retorno');
         url.searchParams.delete('vel_pass');
+        url.searchParams.delete('vel_shared');
+        url.searchParams.delete('vel_share_error');
         window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       } catch {}
     }
 
-    // El Web Share Target anterior almacenaba archivos en IndexedDB; limpiar su bandeja heredada.
-    void velDb.clearSharedInbox().catch(() => {});
+    if (rawShareError) {
+      const message = describeShareErrorCode(rawShareError);
+      if (message) setActionNotice(message);
+    }
+
+    const checkPendingShareInbox = () => {
+      void inspectPendingSharedInbox()
+        .then(batch => { if (active && batch) setPendingSharedBatch(batch); })
+        .catch(() => {});
+    };
+    checkPendingShareInbox();
+    const handleVisibilityCheckShare = () => {
+      if (document.visibilityState === 'visible') checkPendingShareInbox();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityCheckShare);
+    }
 
     const resolvePaymentVerification = (sub: SubscriptionRuntimeStatus | null | undefined) => {
       if (!sub) return;
@@ -476,6 +505,7 @@ export function App() {
     return () => {
       active = false;
       if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityCheckShare);
       }
       unsubCommercialAuth();
       unsubTransfer();
@@ -934,6 +964,41 @@ export function App() {
       setNoteError(err?.message || 'Escribe algún texto para enviar la nota.');
     } finally {
       setIsSavingNote(false);
+    }
+  };
+
+  const handleConfirmSharedBatch = async () => {
+    if (!pendingSharedBatch || !transferManagerRef.current) return;
+    setIsProcessingSharedBatch(true);
+    try {
+      const result = await commitSharedInboxBatch(pendingSharedBatch, transferManagerRef.current);
+      if (result.errors.length > 0) {
+        setActionNotice(result.errors[0]);
+        setTimeout(() => setActionNotice(null), 5500);
+        // Se conserva la bandeja para que el usuario pueda reintentar o descartarla.
+      } else {
+        setPendingSharedBatch(null);
+        const count = result.notesSaved + result.filesSaved;
+        setActionNotice(count > 0 ? `Se enviaron ${count} elemento(s) a VEL.` : 'Contenido procesado.');
+        setTimeout(() => setActionNotice(null), 4000);
+      }
+    } catch (err: any) {
+      setActionNotice(err?.message || 'No se pudo procesar el contenido compartido.');
+      setTimeout(() => setActionNotice(null), 5000);
+    } finally {
+      setIsProcessingSharedBatch(false);
+      void inspectPendingSharedInbox().then(batch => setPendingSharedBatch(batch)).catch(() => {});
+    }
+  };
+
+  const handleDiscardSharedBatch = async () => {
+    if (!pendingSharedBatch) return;
+    setIsProcessingSharedBatch(true);
+    try {
+      await discardSharedInboxBatch(pendingSharedBatch);
+      setPendingSharedBatch(null);
+    } finally {
+      setIsProcessingSharedBatch(false);
     }
   };
 
@@ -2111,6 +2176,66 @@ export function App() {
                 : 'Guardar en VEL CORE'}
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Confirmación previa del contenido recibido desde WhatsApp u otras aplicaciones */}
+      {pendingSharedBatch && (
+        <div className="fixed inset-0 z-[95] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+          <div className="w-full sm:max-w-lg bg-[#111C2E] border-t sm:border border-[#22324C] rounded-t-3xl sm:rounded-3xl p-5 space-y-4 max-h-[90dvh] flex flex-col shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#00CFE8]/15 border border-[#00CFE8]/35 flex items-center justify-center text-[#00CFE8] shrink-0">
+                <Share2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-white">Contenido recibido en VEL</h3>
+                <p className="text-xs text-[#94A3B8]">
+                  Se conserva temporalmente en este teléfono. Confirma antes de transferirlo.
+                </p>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+              {pendingSharedBatch.warnings.length > 0 && (
+                <div className="p-3 rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 text-xs text-[#FDE68A] space-y-1">
+                  {pendingSharedBatch.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+                </div>
+              )}
+              {pendingSharedBatch.notes.map((note, index) => (
+                <div key={`note-${index}`} className="p-3.5 rounded-2xl bg-[#0B1220] border border-[#22324C] space-y-1">
+                  <p className="text-xs font-bold text-[#10B981]">{note.title}</p>
+                  <p className="text-xs text-[#E2E8F0] whitespace-pre-wrap break-words max-h-28 overflow-y-auto">{note.textContent}</p>
+                </div>
+              ))}
+              {pendingSharedBatch.files.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold text-[#94A3B8]">
+                    Archivos ({pendingSharedBatch.files.length} · {formatBytesHuman(pendingSharedBatch.totalBytes)})
+                  </p>
+                  {pendingSharedBatch.files.map((file,index) => (
+                    <div key={`${file.name}-${index}`} className="px-3 py-2.5 rounded-xl bg-[#0B1220] border border-[#22324C] flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white truncate">{file.name}</span>
+                      <span className="text-[11px] text-[#94A3B8] shrink-0">{formatBytesHuman(file.size)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {pendingSharedBatch.notes.length === 0 && pendingSharedBatch.files.length === 0 && (
+                <p className="text-xs text-[#FCA5A5]">No quedaron elementos válidos dentro de los límites permitidos.</p>
+              )}
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+              {(pendingSharedBatch.notes.length > 0 || pendingSharedBatch.files.length > 0) && (
+                <button type="button" disabled={isProcessingSharedBatch} onClick={() => void handleConfirmSharedBatch()}
+                  className="flex-1 min-h-[48px] rounded-2xl bg-[#10B981] hover:bg-[#059669] text-[#0B1220] font-extrabold text-sm cursor-pointer disabled:opacity-60">
+                  {isProcessingSharedBatch ? 'Procesando...' : isMovil ? 'Confirmar y enviar al CORE' : 'Confirmar y guardar en CORE'}
+                </button>
+              )}
+              <button type="button" disabled={isProcessingSharedBatch} onClick={() => void handleDiscardSharedBatch()}
+                className="min-h-[48px] px-4 rounded-2xl bg-[#0B1220] border border-[#22324C] text-xs font-bold text-[#94A3B8] hover:text-white cursor-pointer disabled:opacity-60">
+                Descartar
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

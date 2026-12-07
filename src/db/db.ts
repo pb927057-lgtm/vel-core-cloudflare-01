@@ -469,8 +469,7 @@ export class VelDatabase implements VelUnifiedStorageAdapter, VelSharedInboxStor
     const storeNames = [
       STORE_RECORDS,
       STORE_VAULT_FILES,
-      STORE_VAULT_CHUNKS,
-      STORE_SHARED_INBOX
+      STORE_VAULT_CHUNKS
     ].filter((name) => db.objectStoreNames.contains(name));
     if (storeNames.length === 0) return;
 
