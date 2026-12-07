@@ -308,7 +308,7 @@ async function runTests() {
         authenticated: true as const,
         uid,
         email: `${uid}@vel.test`,
-        claims: { uid, email: `${uid}@vel.test`, firebase: { sign_in_provider: 'emailLink' } }
+        claims: { uid, email: `${uid}@vel.test`, email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
       };
     }
     return {
