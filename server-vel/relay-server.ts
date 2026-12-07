@@ -508,7 +508,7 @@ export class VelRelayServer {
           try {
             await this.handleMessage(ws, data);
           } catch (err: any) {
-            this.logEvent('HANDLER_ERROR', { message: err?.message || 'unknown' });
+            this.logEvent('HANDLER_ERROR', { errorType: err?.name || 'Error' });
             this.sendJson(ws, {
               type: 'ERROR',
               error: 'INTERNAL_RELAY_ERROR',
@@ -2044,7 +2044,8 @@ export class VelRelayServer {
 
     const coreId = String(msg.coreId || sender.deviceId).trim();
     const targetTerminalId = msg.targetTerminalId ? String(msg.targetTerminalId).trim() : null;
-    const reason = String(msg.reason || 'Desvinculado por el usuario desde VEL CORE').trim();
+    // La revocación conserva solo un código técnico; nunca persistir texto libre enviado por el cliente.
+    const reason = 'revoked_by_core';
 
     if (coreId !== sender.deviceId) {
       this.sendJson(ws, { type: 'ERROR', error: 'IDENTITY_MISMATCH' });
