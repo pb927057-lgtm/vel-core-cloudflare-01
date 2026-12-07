@@ -378,18 +378,19 @@ export class VelRelayServer {
           const hasCreds = this.customHasDbCredentials
             ? this.customHasDbCredentials()
             : hasFirebaseAdminCredentials();
-          res.writeHead(200, {
+          const firebaseConfigured = hasCreds || Boolean(this.customDeviceStore);
+          res.writeHead(firebaseConfigured ? 200 : 503, {
             'Content-Type': 'application/json',
             'Cache-Control': 'no-store'
           });
           res.end(
             JSON.stringify({
-              status: 'UP',
+              status: firebaseConfigured ? 'UP' : 'DEGRADED',
               service: 'VEL-Relay',
               protocol: 'VEL-RELAY-v3-DIRECT',
               activeConnections: this.clients.size,
               pendingPairingOffers: this.pairingOffers.size,
-              firebaseAdminConfigured: hasCreds || Boolean(this.customDeviceStore),
+              firebaseAdminConfigured: firebaseConfigured,
               uptimeSeconds: Math.floor((Date.now() - this.startedAt) / 1000)
             })
           );
