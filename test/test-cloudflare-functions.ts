@@ -1206,6 +1206,33 @@ async function main() {
     const revBody = await rev.json();
     assert.equal(revBody.reverted, true);
     assert.equal(revBody.estado, 'suspendido');
+
+    // Una notificación de reembolso del mismo paymentId no puede cambiar
+    // otra cuenta alterando external_reference en los datos recibidos.
+    subsMap.set('USR_PAY_ATTACKER', {
+      uid: 'USR_PAY_ATTACKER',
+      estado: 'activo',
+      plan: 'Suscripción mensual VEL',
+      fechaAlta: '2026-11-20T11:00:00.000Z',
+      venceEl: '2027-01-01T00:00:00.000Z',
+      modalidadComercial: 'manual_30d'
+    });
+    deps.fetchPayment = async () => ({
+      success: true,
+      data: {
+        id: payId,
+        status: 'refunded',
+        external_reference: 'USR_PAY_ATTACKER',
+        transaction_amount: 4500,
+        currency_id: 'ARS',
+        metadata: { circuito: 'checkout_pro', preference_id: 'PREF_1' }
+      }
+    });
+    const attackerBefore = { ...subsMap.get('USR_PAY_ATTACKER')! };
+    const crossAccountReversal = await handlePaymentWebhook({ request: makeReq(), env }, deps);
+    assert.equal(crossAccountReversal.status, 422);
+    assert.deepEqual(subsMap.get('USR_PAY_ATTACKER'), attackerBefore);
+    assert.equal(paymentsMap.get(payId)?.uid, 'USR_PAY_1');
   });
 
   await runCheck('9. /api/create-subscription (410), /api/mercadopago-webhook, /api/cancel-subscription, /api/download-package', async () => {
