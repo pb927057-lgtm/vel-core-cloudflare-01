@@ -115,17 +115,6 @@ export async function handleDownloadPackage(
   const verifyTokenFn = deps.verifyToken || ((hdr?: string) => verifyUserTokenStrict(hdr, env));
   const tokenCheck = await verifyTokenFn(authHeader, env);
 
-  if (!isNonAnonymousFirebaseToken(tokenCheck.claims)) {
-    const provider = tokenCheck.claims?.firebase?.sign_in_provider;
-    return jsonResponse(403, {
-      authorized: false,
-      code: provider && provider !== 'anonymous' ? 'EMAIL_NOT_VERIFIED' : 'ANONYMOUS_NOT_ALLOWED',
-      error: provider && provider !== 'anonymous'
-        ? 'Debes verificar tu correo electrónico antes de descargar VEL.'
-        : 'La descarga de VEL requiere una sesión comercial autenticada.'
-    }, corsHeaders);
-  }
-
   if (!tokenCheck.authenticated) {
     if (tokenCheck.reason === 'pending_config') {
       return jsonResponse(
@@ -150,6 +139,17 @@ export async function handleDownloadPackage(
       },
       corsHeaders
     );
+  }
+
+  if (!isNonAnonymousFirebaseToken(tokenCheck.claims)) {
+    const provider = tokenCheck.claims?.firebase?.sign_in_provider;
+    return jsonResponse(403, {
+      authorized: false,
+      code: provider && provider !== 'anonymous' ? 'EMAIL_NOT_VERIFIED' : 'ANONYMOUS_NOT_ALLOWED',
+      error: provider && provider !== 'anonymous'
+        ? 'Debes verificar tu correo electrónico antes de descargar VEL.'
+        : 'La descarga de VEL requiere una sesión comercial autenticada.'
+    }, corsHeaders);
   }
 
   const uid = tokenCheck.uid;
