@@ -71,6 +71,18 @@ export default {
     const url = new URL(request.url);
     const normalizedPath = normalizeApiPath(url.pathname);
 
+    if (normalizedPath === '/share-target' && request.method === 'POST') {
+      return jsonResponse(
+        405,
+        {
+          success: false,
+          error: 'La recepción compartida requiere el Service Worker local de VEL.',
+          code: 'SHARE_TARGET_REQUIRES_LOCAL_SW'
+        },
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
     if (normalizedPath === '/api' || normalizedPath.startsWith('/api/')) {
       const handler = WORKER_API_ROUTES.get(normalizedPath);
       if (!handler) {

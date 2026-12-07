@@ -1,8 +1,7 @@
-// Service Worker para VEL PWA — Almacena EXCLUSIVAMENTE recursos estáticos de la interfaz.
-// PROHIBIDO: No almacenar respuestas de API, tokens, mensajes, claves ni datos personales.
-// Los datos personales se conservan en CORE; MÓVIL solo los mantiene en memoria durante el envío.
+// Service Worker para VEL PWA. Cachea solo recursos estáticos; los archivos compartidos se reciben localmente en una bandeja temporal confirmada por el usuario.
+// No envía el cuerpo compartido a Cloudflare ni lo guarda en CacheStorage.
 
-const CACHE_NAME = 'vel-static-cache-v8';
+const CACHE_NAME = 'vel-static-cache-v9';
 const VEL_DB_NAME = 'VelLocalDB';
 const VEL_DB_VERSION = 5;
 const STORE_SHARED_INBOX = 'vel_shared_inbox';
@@ -25,6 +24,114 @@ function isSensitiveOrDynamicPath(pathname) {
     pathname === '/share-target' ||
     pathname.endsWith('.zip')
   );
+}
+
+const MAX_VEL_FILE_BYTES = 100 * 1024 * 1024;
+const MAX_VEL_TOTAL_SHARE_BYTES = 150 * 1024 * 1024;
+
+function generateShareInboxId() {
+  const bytes = new Uint8Array(6);
+  if (self.crypto && typeof self.crypto.getRandomValues === 'function') self.crypto.getRandomValues(bytes);
+  else for (let i=0;i<bytes.length;i++) bytes[i]=Math.floor(Math.random()*256);
+  return `SHARE-${Date.now().toString(36).toUpperCase()}-${Array.from(bytes).map(b=>b.toString(16).padStart(2,'0').toUpperCase()).join('')}`;
+}
+
+function inferShareMimeType(fileName, rawType) {
+  const type=String(rawType||'').trim();
+  if(type && type!=='application/octet-stream') return type;
+  const n=String(fileName||'').toLowerCase();
+  if(n.endsWith('.opus')) return 'audio/opus';
+  if(n.endsWith('.ogg')) return 'audio/ogg';
+  if(n.endsWith('.m4a')) return 'audio/mp4';
+  if(n.endsWith('.mp3')) return 'audio/mpeg';
+  if(n.endsWith('.vcf')) return 'text/vcard';
+  if(n.endsWith('.txt')) return 'text/plain;charset=utf-8';
+  if(n.endsWith('.zip')) return 'application/zip';
+  if(n.endsWith('.pdf')) return 'application/pdf';
+  if(n.endsWith('.jpg')||n.endsWith('.jpeg')) return 'image/jpeg';
+  if(n.endsWith('.png')) return 'image/png';
+  if(n.endsWith('.webp')) return 'image/webp';
+  if(n.endsWith('.mp4')) return 'video/mp4';
+  if(n.endsWith('.webm')) return 'video/webm';
+  return type || 'application/octet-stream';
+}
+
+async function putSharedInboxEntryInSw(entry) {
+  const db=await openVelDbForShare();
+  try {
+    await new Promise((resolve,reject)=>{
+      let settled=false;
+      const fail=(error)=>{if(settled)return;settled=true;reject(error instanceof Error?error:new Error(String(error||'Error escribiendo bandeja compartida.')));};
+      const tx=db.transaction(STORE_SHARED_INBOX,'readwrite');
+      const store=tx.objectStore(STORE_SHARED_INBOX);
+      const read=store.getAll();
+      read.onsuccess=()=>{
+        const old=Array.isArray(read.result)?read.result:[];
+        const duplicate=old.find(item=>item?.dedupeSignature===entry.dedupeSignature && Math.abs((entry.receivedAt||0)-(item.receivedAt||0))<4000);
+        if(duplicate)return;
+        const put=store.put(entry);
+        put.onerror=()=>fail(put.error);
+      };
+      read.onerror=()=>fail(read.error);
+      tx.oncomplete=()=>{if(!settled){settled=true;resolve();}};
+      tx.onerror=()=>fail(tx.error);
+      tx.onabort=()=>fail(tx.error||new Error('Transacción de bandeja compartida abortada.'));
+    });
+  } finally { try{db.close();}catch{} }
+}
+
+async function handleShareTargetPost(request) {
+  try {
+    const data=await request.formData();
+    const title=String(data.get('title')||'').trim();
+    const text=String(data.get('text')||'').trim();
+    const url=String(data.get('url')||'').trim();
+    const candidates=[];
+    const seen=new Set();
+    for(const value of data.getAll('media')) {
+      if(value && typeof value==='object' && typeof value.arrayBuffer==='function' && !seen.has(value)) {
+        seen.add(value); candidates.push(value);
+      }
+    }
+    if(typeof data.entries==='function') {
+      for(const [,value] of data.entries()) {
+        if(value && typeof value==='object' && typeof value.arrayBuffer==='function' && !seen.has(value)) {
+          seen.add(value); candidates.push(value);
+        }
+      }
+    }
+
+    const files=[];
+    const errors=[];
+    let total=0;
+    for(let i=0;i<candidates.length;i++) {
+      const file=candidates[i];
+      const name=String(file.name||'').trim()||`archivo-compartido-${i+1}`;
+      const size=Number.isFinite(file.size)?file.size:0;
+      const type=inferShareMimeType(name,file.type);
+      if(size<=0){errors.push(`El archivo "${name}" está vacío.`);continue;}
+      if(size>MAX_VEL_FILE_BYTES){errors.push(`El archivo "${name}" supera el límite de 100 MB.`);continue;}
+      if(total+size>MAX_VEL_TOTAL_SHARE_BYTES){errors.push(`El lote supera el límite de 150 MB al llegar a "${name}".`);break;}
+      files.push({name,type,size,blob:file.slice(0,size,type)});
+      total+=size;
+    }
+    if(!files.length&&!title&&!text&&!url&&!errors.length) {
+      return Response.redirect(new URL('/?vel_share_error=empty',self.location.origin).toString(),303);
+    }
+    const receivedAt=Date.now();
+    const signature=`${title}|${text}|${url}|${files.map(f=>`${f.name}:${f.size}:${f.type}`).join('|')}|${errors.join(';')}`;
+    await putSharedInboxEntryInSw({
+      id:generateShareInboxId(),
+      status:files.length===0&&!title&&!text&&!url?'error':'pending_review',
+      receivedAt,title,text,url,files,totalBytes:total,
+      errorMessage:errors.length?errors.join(' '):undefined,
+      source:'web_share_target',dedupeSignature:signature
+    });
+    return Response.redirect(new URL('/?vel_shared=1',self.location.origin).toString(),303);
+  } catch(error) {
+    console.warn('No se pudo recibir el contenido compartido localmente en VEL:',error);
+    return Response.redirect(new URL('/?vel_share_error=local_receive_failed',self.location.origin).toString(),303);
+  }
 }
 
 function openVelDbForShare() {
@@ -213,12 +320,7 @@ self.addEventListener('activate', (event) => {
             .map((name) => caches.delete(name))
         )
       )
-      .then(async () => {
-        await clearLegacySharedInbox().catch((err) => {
-          console.warn('No se pudo limpiar la bandeja compartida heredada de VEL:', err);
-        });
-        await self.clients.claim();
-      })
+      .then(() => self.clients.claim())
   );
 });
 
@@ -235,6 +337,12 @@ self.addEventListener('fetch', (event) => {
 
   const request = event.request;
   const url = new URL(request.url);
+
+  // El POST se procesa exclusivamente en el Service Worker local, nunca en la nube.
+  if (url.origin === self.location.origin && url.pathname === '/share-target' && request.method === 'POST') {
+    event.respondWith(handleShareTargetPost(request));
+    return;
+  }
 
   if (request.method !== 'GET') {
     return;

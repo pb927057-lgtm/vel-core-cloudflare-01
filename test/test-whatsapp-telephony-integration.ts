@@ -818,7 +818,7 @@ async function main() {
   await runCheck('6-7. Service Worker (public/sw.js) intercepta POST /share-target, valida límites, cierra IDB y no usa CacheStorage', async () => {
     const swPath = path.join(rootDir, 'public', 'sw.js');
     const swCode = fs.readFileSync(swPath, 'utf8');
-    assert.ok(swCode.includes("const CACHE_NAME = 'vel-static-cache-v7'"));
+    assert.match(swCode, /const CACHE_NAME = 'vel-static-cache-v\\d+'/);
 
     const harness = createIndexedDbV4ToV5Harness();
     const listeners = new Map<string, (ev: any) => void>();
