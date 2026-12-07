@@ -995,7 +995,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_MP_1',
           email: 'cliente@vel.test',
-          claims: {}
+          claims: { email: 'cliente@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         getPricing: async () => ({
           monto: 4500,
@@ -1233,6 +1233,30 @@ async function main() {
     );
     assert.equal(anonDenied.status, 403);
     assert.equal((await anonDenied.json()).code, 'ANONYMOUS_NOT_ALLOWED');
+
+    const unverifiedAlta = await handleAccountRequest(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/account', {
+          method: 'POST',
+          headers: { Origin: 'https://proyecto-vel.blogspot.com', Authorization: 'Bearer unverified-tok', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'register' })
+        }),
+        env: {}
+      },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNVERIFIED',
+          email: 'sin-verificar@vel.test',
+          claims: { email: 'sin-verificar@vel.test', email_verified: false, firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getDeviceStore: () => store
+      }
+    );
+    assert.equal(unverifiedAlta.status, 403);
+    assert.equal((await unverifiedAlta.json()).code, 'EMAIL_NOT_VERIFIED');
+    assert.equal(await store.getSubscriber?.('USR_UNVERIFIED'), null);
 
     const altaRes = await handleAccountRequest(
       {
