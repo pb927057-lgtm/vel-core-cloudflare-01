@@ -92,56 +92,74 @@ function createMemoryDeviceStore(initialSub?: SuscriptorAdminRecord): DeviceTran
 
   return {
     async runTransaction(fn) {
+      let hasWritten = false;
+      const assertReadBeforeWrite = () => {
+        if (hasWritten) throw new Error('Firestore transaction attempted a read after its first write.');
+      };
       return fn({
         async getDevice(id) {
+          assertReadBeforeWrite();
           const d = devices.get(id);
           return d ? { ...d } : null;
         },
         createDevice(record) {
+          hasWritten = true;
           devices.set(record.deviceId, { ...record });
         },
         updateDevice(id, patch) {
+          hasWritten = true;
           const cur = devices.get(id);
           if (cur) devices.set(id, { ...cur, ...patch });
         },
         async getLink(linkId) {
+          assertReadBeforeWrite();
           const l = links.get(linkId);
           return l ? { ...l } : null;
         },
         createLink(record) {
+          hasWritten = true;
           links.set(record.linkId, { ...record });
         },
         updateLink(linkId, patch) {
+          hasWritten = true;
           const cur = links.get(linkId);
           if (cur) links.set(linkId, { ...cur, ...patch });
         },
         async getAuthorizationByLink(linkId) {
+          assertReadBeforeWrite();
           const a = auths.get(linkId);
           return a ? { ...a } : null;
         },
         createAuthorization(record) {
+          hasWritten = true;
           auths.set(record.authorizationId, { ...record });
         },
         updateAuthorization(authId, patch) {
+          hasWritten = true;
           const cur = auths.get(authId);
           if (cur) auths.set(authId, { ...cur, ...patch });
         },
         async getConsumedSubscriptionPass(passId) {
+          assertReadBeforeWrite();
           const p = consumedPasses.get(passId);
           return p ? { ...p } : null;
         },
         createConsumedSubscriptionPass(record) {
+          hasWritten = true;
           consumedPasses.set(record.passId, { ...record });
         },
         async getSubscriberInTx(uid) {
+          assertReadBeforeWrite();
           const s = subs.get(uid);
           return s ? { ...s } : null;
         },
         setSubscriberInTx(uid, record, merge) {
+          hasWritten = true;
           const cur = subs.get(uid);
           subs.set(uid, merge && cur ? ({ ...cur, ...record } as SuscriptorAdminRecord) : ({ ...record } as SuscriptorAdminRecord));
         },
         async findDevicesBySubscriptionUidInTx(subscriptionUid) {
+          assertReadBeforeWrite();
           return Array.from(devices.values())
             .filter((d) => d.subscriptionUid === subscriptionUid)
             .map((d) => ({ ...d }));
