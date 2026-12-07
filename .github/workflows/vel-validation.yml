@@ -23,6 +23,11 @@ jobs:
         run: npm install --global npm@10
       - name: Install dependencies
         run: npm ci
+      - name: Report dependency vulnerabilities
+        continue-on-error: true
+        run: |
+          npm audit --json > /tmp/vel-npm-audit.json || true
+          node -e "const a = require('/tmp/vel-npm-audit.json'); const v = a.metadata?.vulnerabilities || {}; console.log('NPM AUDIT:', JSON.stringify(v)); for (const [name, item] of Object.entries(a.vulnerabilities || {})) console.log(name + ': ' + item.severity + ', fixAvailable=' + JSON.stringify(item.fixAvailable));"
       - name: Production build
         run: npm run build
       - name: TypeScript check
