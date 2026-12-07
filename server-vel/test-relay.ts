@@ -162,6 +162,25 @@ async function runAllRelayTests() {
   }
 
   const db = createMemoryDeviceStore();
+
+  console.log('[PRUEBA 0] Health check rechaza Relay sin credenciales Firebase...');
+  const unconfiguredServer = new VelRelayServer({
+    port: 0,
+    hasDbCredentials: () => false,
+    allowedOrigins: ['https://vel-core-cloudflare-01.pb927057.workers.dev']
+  });
+  const unconfiguredPort = await unconfiguredServer.start();
+  try {
+    const healthResponse = await fetch(`http://127.0.0.1:${unconfiguredPort}/health`);
+    const healthBody = await healthResponse.json() as { status?: string; firebaseAdminConfigured?: boolean };
+    if (healthResponse.status !== 503 || healthBody.status !== 'DEGRADED' || healthBody.firebaseAdminConfigured !== false) {
+      throw new Error('Health check debe responder 503/DEGRADED cuando Firebase Admin no está configurado');
+    }
+    console.log(' -> PASÓ: Health check informa Relay no operativo sin Firebase Admin.');
+  } finally {
+    await unconfiguredServer.stop();
+  }
+
   const verifyToken = async (authHeader?: string) => {
     if (!authHeader?.startsWith('Bearer tok-')) {
       return { authenticated: false as const, reason: 'invalid_token' as const, message: 'Token inválido' };
