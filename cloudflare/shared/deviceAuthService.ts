@@ -371,6 +371,16 @@ export async function getAndRefreshDeviceSessionAtomic(
     }
 
     const nowIso = now.toISOString();
+
+    // Completar las lecturas de vínculo y autorización antes de actualizar lastSeenAt.
+    let activeLink: DeviceLinkRecord | null = null;
+    let activeAuthorization: AuthorizationRecord | null = null;
+
+    if (device.activeLinkId) {
+      activeLink = await ctx.getLink(device.activeLinkId);
+      activeAuthorization = await ctx.getAuthorizationByLink(device.activeLinkId);
+    }
+
     ctx.updateDevice(cleanId, {
       lastSeenAt: nowIso,
       updatedAt: nowIso
@@ -381,14 +391,6 @@ export async function getAndRefreshDeviceSessionAtomic(
       lastSeenAt: nowIso,
       updatedAt: nowIso
     };
-
-    let activeLink: DeviceLinkRecord | null = null;
-    let activeAuthorization: AuthorizationRecord | null = null;
-
-    if (device.activeLinkId) {
-      activeLink = await ctx.getLink(device.activeLinkId);
-      activeAuthorization = await ctx.getAuthorizationByLink(device.activeLinkId);
-    }
 
     return {
       ok: true,
