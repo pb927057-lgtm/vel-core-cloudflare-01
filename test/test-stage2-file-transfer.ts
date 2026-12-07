@@ -449,6 +449,33 @@ async function runTests() {
         movStorage.legacyPersonalData.size === 0,
       'La migración elimina notas, archivos, copias entrantes, fragmentos y almacenes heredados de MÓVIL'
     );
+
+    // Si el mismo teléfono pasa de MÓVIL a CORE y vuelve a MÓVIL,
+    // debe ejecutar de nuevo la limpieza de cualquier dato creado como CORE.
+    movManager.setRole('CORE');
+    const coreOnlyRecord = await movLocalStore.saveNote(
+      'CORE',
+      'Dato local de CORE',
+      'Este contenido no debe permanecer al volver a configurar el teléfono como MÓVIL.'
+    );
+    await movManager.refresh();
+    assert(
+      movManager.getSnapshot().items.some((item) => item.id === coreOnlyRecord.id),
+      'Al cambiar a CORE se puede conservar el contenido local de CORE'
+    );
+    movManager.setRole('TERMINAL');
+    await waitFor(
+      async () =>
+        (await movLocalStore.getItem(coreOnlyRecord.id)) === null &&
+        movManager.getSnapshot().items.length === 0,
+      3000,
+      'Al volver a MÓVIL se eliminan los datos locales creados durante el rol CORE'
+    );
+    assert(
+      (await movLocalStore.getItem(coreOnlyRecord.id)) === null,
+      'Cada cambio de CORE a MÓVIL vuelve a ejecutar la limpieza de privacidad'
+    );
+
     console.log('--- 1. Conexión y emparejamiento en 1 paso (código numérico) ---');
     coreClient.connect(wssUrl);
     movClient.connect(wssUrl);
