@@ -60,3 +60,35 @@ El Relay de VEL es **directo y sin nube para tus archivos**:
 7. Ambos teléfonos quedan conectados de inmediato en **Un solo paso**.
 8. Envía una nota, foto, video o archivo desde **VEL MÓVIL**: el contenido saliente permanece solo en memoria RAM durante el envío cifrado y se elimina de esa memoria cuando CORE confirma la recepción. La copia persistente queda únicamente en el almacenamiento local de **VEL CORE**. Si CORE no está conectado, VEL no guarda el contenido ni crea una cola; avisa al usuario para volver a seleccionarlo cuando ambos teléfonos estén conectados. El Web Share Target se mantiene deshabilitado para evitar que el Service Worker guarde archivos compartidos en IndexedDB de MÓVIL.
 9. Si borras un elemento en **VEL MÓVIL** (*Borrar de este móvil*), solo se elimina de ese teléfono y se conserva la copia en **VEL CORE**. Desde el icono **⚙ Ajustes** en VEL CORE puedes cambiar o desconectar el VEL MÓVIL vinculado cuando quieras.
+
+
+---
+
+## Despliegue de reglas Firestore (obligatorio antes de la prueba real)
+
+El archivo fuente de reglas de esta versión es `firestore.rules`, registrado en `firebase.json` y asociado al proyecto `proyecto-vel` mediante `.firebaserc`. **Que el archivo esté en GitHub y pase las comprobaciones estáticas no significa que Firebase ya lo esté aplicando.**
+
+Antes de probar altas, contratos, dispositivos o pagos en el proyecto real, hay que publicar exactamente esas reglas en Firebase:
+
+### Opción A — Firebase Console (sin instalar herramientas)
+
+1. Abrir [Firebase Console](https://console.firebase.google.com/) e ingresar al proyecto **proyecto-vel**.
+2. Entrar en **Firestore Database → Rules**.
+3. Abrir el archivo `firestore.rules` de esta rama de GitHub y copiar su contenido completo.
+4. Reemplazar el contenido del editor de reglas por ese archivo completo.
+5. Revisar que las tres reglas de creación comercial/contractual exijan `email_verified == true` y que el bloque final mantenga el rechazo por defecto.
+6. Pulsar **Publish** y comprobar que Firebase confirme la publicación.
+
+No habilitar reglas generales como `allow read, write: if true`, ni abrir colecciones comerciales al cliente.
+
+### Opción B — Firebase CLI (si ya está instalada)
+
+Desde la raíz del repositorio, con sesión autorizada en el proyecto:
+
+```bash
+firebase deploy --only firestore:rules --project proyecto-vel
+```
+
+### Estado de esta entrega
+
+Las reglas están preparadas y validadas estáticamente en la rama `fix/vel-activation-and-ui`, pero **no se ha confirmado su publicación en Firebase**. No declarar lista la prueba real ni fusionar a producción hasta verificar esa publicación.
