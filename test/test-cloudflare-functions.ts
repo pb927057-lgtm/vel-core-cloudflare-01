@@ -1246,7 +1246,7 @@ async function main() {
     const cancelManual = await handleCancelSubscription(
       { request: new Request('https://proyecto-vel.pages.dev/api/cancel-subscription', { method: 'POST' }), env },
       {
-        verifyToken: async () => ({ authenticated: true, uid: 'USR_1', email: 'a@b.c', claims: {} }),
+        verifyToken: async () => ({ authenticated: true, uid: 'USR_1', email: 'a@b.c', claims: { email: 'a@b.c', email_verified: true, firebase: { sign_in_provider: 'emailLink' } } }),
         hasDbCredentials: () => true,
         getSubscriber: async () => ({
           uid: 'USR_1',
@@ -1271,7 +1271,7 @@ async function main() {
         env
       },
       {
-        verifyToken: async () => ({ authenticated: true, uid: 'USR_ACTIVE', email: 'a@b.c', claims: {} }),
+        verifyToken: async () => ({ authenticated: true, uid: 'USR_ACTIVE', email: 'a@b.c', claims: { email: 'a@b.c', email_verified: true, firebase: { sign_in_provider: 'emailLink' } } }),
         nowProvider: () => new Date('2026-11-24T12:00:00.000Z'),
         getSubscriber: async () => ({
           uid: 'USR_ACTIVE',
