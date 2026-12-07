@@ -78,7 +78,7 @@ export function normalizeSharedTextAndLink(input: { title?: string; text?: strin
 export function describeShareErrorCode(code: string | null): string | null {
   if (!code) return null;
   if (code === 'local_sw_required') {
-    return 'No pudo recibirse el contenido porque VEL no tiene activo su Service Worker local. Abre VEL instalada en Android e inténtalo de nuevo.';
+    return 'No pudo recibirse el contenido porque VEL no tiene activo su Service Worker local. Abre VEL instalada en Android e inténtalo de nuevo; ningún dato se envió al servidor.';
   }
   if (code === 'local_receive_failed') {
     return 'No se pudo recibir el contenido en este teléfono. Comprueba el espacio disponible e inténtalo nuevamente.';
