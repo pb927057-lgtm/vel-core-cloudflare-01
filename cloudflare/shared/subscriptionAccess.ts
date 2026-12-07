@@ -57,7 +57,7 @@ export function evaluateSubscriberAccess(
   const nowMs = now.getTime();
   const estado = subData.estado || 'pendiente_pago';
 
-  if (estado === 'activo') {
+  if (estado === 'activo' || estado === 'vencido' || estado === 'suspendido') {
     const venceMs = subData.venceEl ? Date.parse(subData.venceEl) : NaN;
     if (!Number.isNaN(venceMs) && venceMs > nowMs) {
       return {
