@@ -17,7 +17,7 @@
     <h2>2. Los cinco pasos del circuito de contratación</h2>
     <ul>
       <li><strong>Paso 1 — Contratar VEL:</strong> consulta de tarifa vigente y condiciones de la modalidad <code>manual_30d</code>.</li>
-      <li><strong>Paso 2 — Términos y Condiciones:</strong> lectura completa del Contrato de Uso y aceptación expresa previa al registro.</li>
+      <li><strong>Paso 2 — Términos y Condiciones:</strong> lectura completa del Contrato de Uso y aceptación expresa previa al pago.</li>
       <li><strong>Paso 3 — Registro del suscriptor en la base de datos:</strong> autenticación sin contraseña con enlace por correo (Firebase Authentication <code>proyecto-vel</code>) y alta verificable en <code>suscriptores/{uid}</code>.</li>
       <li><strong>Paso 4 — Pago mediante Mercado Pago:</strong> generación de preferencia Checkout Pro en servidor y pago en Mercado Pago. El retorno del navegador no activa el servicio; el backend confirma el pago mediante webhook.</li>
       <li><strong>Paso 5 — Descargar VEL:</strong> habilitación exclusiva cuando el servidor confirma el pago acreditado.</li>
