@@ -99,7 +99,8 @@ export function evaluateSubscriberAccess(
       ? Date.parse(subData.venceEl)
       : NaN;
 
-    if (!Number.isNaN(graceStartMs) && nowMs - graceStartMs < GRACE_PERIOD_MS) {
+    const elapsedGraceMs = nowMs - graceStartMs;
+    if (!Number.isNaN(graceStartMs) && elapsedGraceMs >= 0 && elapsedGraceMs < GRACE_PERIOD_MS) {
       return {
         active: true,
         estado: 'en_gracia',
