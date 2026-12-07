@@ -1242,6 +1242,22 @@ async function main() {
     assert.equal(legWh.status, 200);
     assert.equal((await legWh.json()).ignored, true);
 
+    const cancelUnverified = await handleCancelSubscription(
+      { request: new Request('https://proyecto-vel.pages.dev/api/cancel-subscription', { method: 'POST' }), env },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNVERIFIED_CANCEL',
+          email: 'a@b.c',
+          claims: { email: 'a@b.c', email_verified: false, firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getSubscriber: async () => { throw new Error('No debe consultar la ficha sin correo verificado'); }
+      }
+    );
+    assert.equal(cancelUnverified.status, 403);
+    assert.equal((await cancelUnverified.json()).code, 'EMAIL_NOT_VERIFIED');
+
     // cancel-subscription bloquea cuentas manual_30d
     const cancelManual = await handleCancelSubscription(
       { request: new Request('https://proyecto-vel.pages.dev/api/cancel-subscription', { method: 'POST' }), env },
@@ -1260,6 +1276,26 @@ async function main() {
       }
     );
     assert.equal(cancelManual.status, 400);
+
+    const dlUnverified = await handleDownloadPackage(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/download-package', {
+          method: 'GET',
+          headers: { Origin: 'https://proyecto-vel.blogspot.com', Authorization: 'Bearer unverified-token' }
+        }),
+        env
+      },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_UNVERIFIED_DOWNLOAD',
+          email: 'a@b.c',
+          claims: { email: 'a@b.c', email_verified: false, firebase: { sign_in_provider: 'emailLink' } }
+        })
+      }
+    );
+    assert.equal(dlUnverified.status, 403);
+    assert.equal((await dlUnverified.json()).code, 'EMAIL_NOT_VERIFIED');
 
     // download-package redirige con vel_pass al sitio Cloudflare
     const dlRes = await handleDownloadPackage(
