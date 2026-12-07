@@ -161,7 +161,7 @@ export async function resolveLiveSubscriptionStatus(
   try {
     const sub = await store.getSubscriber(cleanUid);
     const evalRes = evaluateSubscriberAccess(sub, now);
-    if (!evalRes.active && evalRes.shouldPersistEstado && store.updateSubscriberStatus) {
+    if (evalRes.shouldPersistEstado && store.updateSubscriberStatus) {
       try {
         await store.updateSubscriberStatus(cleanUid, {
           estado: evalRes.shouldPersistEstado,
