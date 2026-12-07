@@ -19,5 +19,6 @@
   },
   // Branch previews stay isolated; configure any required preview secrets in Cloudflare,
   // never in this version-controlled file.
+  // Preview builds use the dependency lockfile validated by CI, including security overrides.
   "previews": {}
 }
