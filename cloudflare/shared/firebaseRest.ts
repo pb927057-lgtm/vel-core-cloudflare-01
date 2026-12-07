@@ -1196,7 +1196,7 @@ export function isNonAnonymousFirebaseToken(claims?: Record<string, any> | null)
   // Cuenta comercial: solo se admite una identidad cuyo correo haya sido
   // verificado por Firebase Authentication (por ejemplo, Email Link).
   const email = typeof claims.email === 'string' ? claims.email.trim() : '';
-  return claims.email_verified === true && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);
+  return claims.email_verified === true && /^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email);
 }
 
 export async function deleteFirebaseAuthUser(
