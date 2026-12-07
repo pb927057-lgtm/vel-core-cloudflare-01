@@ -245,9 +245,14 @@ export async function handleAccountRequest(
       403,
       {
         success: false,
-        code: 'ANONYMOUS_NOT_ALLOWED',
+        code:
+          tokenCheck.claims?.firebase?.sign_in_provider && tokenCheck.claims.firebase.sign_in_provider !== 'anonymous'
+            ? 'EMAIL_NOT_VERIFIED'
+            : 'ANONYMOUS_NOT_ALLOWED',
         error:
-          'Las operaciones de cuenta VEL requieren una sesión autenticada con correo electrónico (no anónima).'
+          tokenCheck.claims?.firebase?.sign_in_provider && tokenCheck.claims.firebase.sign_in_provider !== 'anonymous'
+            ? 'Debes verificar tu correo electrónico mediante el enlace enviado antes de operar con tu cuenta VEL.'
+            : 'Las operaciones de cuenta VEL requieren una sesión autenticada con correo electrónico (no anónima).'
       },
       corsHeaders
     );
