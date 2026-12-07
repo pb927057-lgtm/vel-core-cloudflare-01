@@ -86,7 +86,10 @@ export async function handleDownloadPackage(
   const { request, env = {} } = context;
   const origin = request.headers.get('origin') ?? undefined;
   const host = getRequestHost(request);
-  const corsHeaders = buildBloggerCorsHeaders(origin, host, env);
+  const corsHeaders = {
+    ...buildBloggerCorsHeaders(origin, host, env),
+    'Referrer-Policy': 'no-referrer'
+  };
 
   if (origin && !isOriginAllowedForBlogger(origin, host, env)) {
     return jsonResponse(
