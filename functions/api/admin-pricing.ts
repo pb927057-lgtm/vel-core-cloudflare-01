@@ -1,4 +1,5 @@
 import {
+  isNonAnonymousFirebaseToken,
   isUserAdmin,
   verifyUserToken
 } from '../../cloudflare/shared/firebaseRest';
@@ -60,6 +61,15 @@ export async function handleAdminPricing(
   }
 
   let userClaims: any = verifiedUser.claims ?? null;
+  if (!isNonAnonymousFirebaseToken(userClaims)) {
+    const provider = userClaims?.firebase?.sign_in_provider;
+    return jsonResponse(403, {
+      code: provider && provider !== 'anonymous' ? 'EMAIL_NOT_VERIFIED' : 'ANONYMOUS_NOT_ALLOWED',
+      error: provider && provider !== 'anonymous'
+        ? 'Debes verificar tu correo electrónico antes de acceder a la administración de VEL.'
+        : 'La administración de VEL requiere una sesión autenticada con correo electrónico.'
+    });
+  }
   if (deps.getUserClaims) {
     try {
       userClaims = await deps.getUserClaims(verifiedUser.uid);
