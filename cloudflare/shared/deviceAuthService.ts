@@ -1302,13 +1302,36 @@ export async function deactivateAccountAndDevicesAtomic(
       ? await store.listDevicesBySubscriptionUid(cleanUid)
       : [];
 
-    const revokedDeviceIds: string[] = [];
     const linkIdsToRevoke = new Set<string>();
-
     for (const dev of linkedDevices) {
-      if (dev.activeLinkId) {
-        linkIdsToRevoke.add(dev.activeLinkId);
+      if (dev.activeLinkId) linkIdsToRevoke.add(dev.activeLinkId);
+    }
+
+    // Fase de lectura: cargar todos los vínculos, autorizaciones y pares antes de
+    // programar cualquier escritura en la transacción Firestore.
+    const linksById = new Map<string, DeviceLinkRecord | null>();
+    const authsByLinkId = new Map<string, AuthorizationRecord | null>();
+    const devicesById = new Map<string, DeviceRecord>();
+    for (const dev of linkedDevices) devicesById.set(dev.deviceId, dev);
+
+    for (const linkId of linkIdsToRevoke) {
+      const link = await ctx.getLink(linkId);
+      linksById.set(linkId, link);
+      authsByLinkId.set(linkId, await ctx.getAuthorizationByLink(linkId));
+
+      if (link) {
+        for (const peerId of [link.coreDeviceId, link.terminalDeviceId]) {
+          if (peerId && !devicesById.has(peerId)) {
+            const peer = await ctx.getDevice(peerId);
+            if (peer) devicesById.set(peerId, peer);
+          }
+        }
       }
+    }
+
+    // Fase de escritura: no se realizan más lecturas después de este punto.
+    const revokedDeviceIds: string[] = [];
+    for (const dev of linkedDevices) {
       if (dev.status !== 'revoked' || dev.activeLinkId || dev.pairedPeerDeviceId) {
         ctx.updateDevice(dev.deviceId, {
           status: 'revoked',
@@ -1324,7 +1347,7 @@ export async function deactivateAccountAndDevicesAtomic(
 
     const revokedLinkIds: string[] = [];
     for (const linkId of linkIdsToRevoke) {
-      const link = await ctx.getLink(linkId);
+      const link = linksById.get(linkId) || null;
       if (link && link.status !== 'revoked') {
         ctx.updateLink?.(linkId, {
           status: 'revoked',
@@ -1333,26 +1356,26 @@ export async function deactivateAccountAndDevicesAtomic(
           revocationReason: cleanReason
         });
       }
+
       if (link) {
         for (const peerId of [link.coreDeviceId, link.terminalDeviceId]) {
-          if (peerId && !revokedDeviceIds.includes(peerId)) {
-            const peer = await ctx.getDevice(peerId);
-            if (peer && (peer.status !== 'revoked' || peer.activeLinkId === linkId)) {
-              ctx.updateDevice(peerId, {
-                status: 'revoked',
-                activeLinkId: null,
-                pairedPeerDeviceId: null,
-                revokedAt: peer.revokedAt || nowIso,
-                revokedReason: peer.revokedReason || cleanReason,
-                updatedAt: nowIso
-              });
-              revokedDeviceIds.push(peerId);
-            }
+          if (!peerId || revokedDeviceIds.includes(peerId)) continue;
+          const peer = devicesById.get(peerId);
+          if (peer && (peer.status !== 'revoked' || peer.activeLinkId === linkId)) {
+            ctx.updateDevice(peerId, {
+              status: 'revoked',
+              activeLinkId: null,
+              pairedPeerDeviceId: null,
+              revokedAt: peer.revokedAt || nowIso,
+              revokedReason: peer.revokedReason || cleanReason,
+              updatedAt: nowIso
+            });
+            revokedDeviceIds.push(peerId);
           }
         }
       }
 
-      const auth = await ctx.getAuthorizationByLink(linkId);
+      const auth = authsByLinkId.get(linkId) || null;
       if (auth && auth.status !== 'revoked') {
         ctx.updateAuthorization?.(linkId, {
           status: 'revoked',
