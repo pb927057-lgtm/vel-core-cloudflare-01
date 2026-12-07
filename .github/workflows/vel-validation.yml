@@ -62,5 +62,6 @@ jobs:
         run: |
           npx tsx test/test-pairing-states-controlled.ts
           npx tsx test/test-subscription-access-control.ts
+          npm run test:subscription-grace
       - name: Replace mobile and recovery tests
         run: npx tsx test/test-replace-mobile.ts
