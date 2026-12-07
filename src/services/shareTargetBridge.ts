@@ -138,7 +138,7 @@ export async function commitSharedInboxBatch(
   const lockedIds = batch.entryIds.filter(id => !inFlightEntryLocks.has(id) && !recentlyCommittedEntryIds.has(id));
   if (!lockedIds.length) return {notesSaved:0,filesSaved:0,errors:[]};
   lockedIds.forEach(id => inFlightEntryLocks.add(id));
-  const errors = [...batch.warnings];
+  const errors: string[] = [];
   let notesSaved = 0;
   let filesSaved = 0;
   try {
@@ -151,7 +151,7 @@ export async function commitSharedInboxBatch(
         const result = await transferManager.addFiles(batch.files);
         filesSaved += result.saved;
         errors.push(...result.errors);
-        if (result.saved < batch.files.length && result.errors.length === 0) {
+        if (result.errors.length > 0 || result.saved < batch.files.length) {
           errors.push('No se confirmó el envío de todos los archivos recibidos.');
         }
       } catch (err:any) {
