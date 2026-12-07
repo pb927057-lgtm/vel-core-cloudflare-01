@@ -2,14 +2,18 @@
   "id": "/",
   "name": "VEL",
   "short_name": "VEL",
-  "description": "Sistema de seguridad y protección de la información con cifrado de extremo a extremo E2EE y custodia local en VEL CORE.",
+  "description": "Aplicación VEL para conectar VEL CORE y VEL MÓVIL, con custodia de la información personal en VEL CORE.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
   "theme_color": "#0B1220",
   "background_color": "#0B1220",
-  "categories": ["security", "productivity", "utilities"],
+  "categories": [
+    "security",
+    "productivity",
+    "utilities"
+  ],
   "icons": [
     {
       "src": "/pwa-192x192.png",
