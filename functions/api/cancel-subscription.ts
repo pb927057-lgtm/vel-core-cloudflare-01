@@ -2,6 +2,7 @@ import {
   createFirestoreRestClient,
   getFirebaseAdminPendingConfigResponse,
   hasFirebaseAdminCredentials,
+  isNonAnonymousFirebaseToken,
   TokenVerificationResult,
   verifyUserTokenStrict
 } from '../../cloudflare/shared/firebaseRest';
@@ -44,6 +45,16 @@ export async function handleCancelSubscription(
   const authHeader = request.headers.get('authorization') ?? undefined;
   const verifyTokenFn = deps.verifyToken || ((hdr?: string) => verifyUserTokenStrict(hdr, env));
   const tokenCheck = await verifyTokenFn(authHeader, env);
+
+  if (!isNonAnonymousFirebaseToken(tokenCheck.claims)) {
+    const provider = tokenCheck.claims?.firebase?.sign_in_provider;
+    return jsonResponse(403, {
+      code: provider && provider !== 'anonymous' ? 'EMAIL_NOT_VERIFIED' : 'ANONYMOUS_NOT_ALLOWED',
+      error: provider && provider !== 'anonymous'
+        ? 'Debes verificar tu correo electrónico antes de cancelar la suscripción.'
+        : 'La cancelación requiere una sesión comercial autenticada.'
+    });
+  }
 
   if (!tokenCheck.authenticated) {
     if (tokenCheck.reason === 'pending_config') {
