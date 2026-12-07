@@ -1,76 +1,101 @@
-# VEL 0.1 — Sistema Móvil Criptográfico E2EE (Android Nativo)
+# VEL 0.1 — Aplicación web progresiva (PWA)
 
-Aplicación nativa de seguridad y soberanía digital para Android desarrollada en **Kotlin** con **Jetpack Compose**, arquitectura de dos dispositivos emparejados de extremo a extremo (**VEL CORE** y **VEL MÓVIL**), cifrado simétrico autenticado **AES-256-GCM**, derivación de claves con **ECDH P-256 + HKDF**, y confirmación visual contra ataques de intermediario (Man-In-The-Middle) mediante código corto **SAS** (Short Authentication String).
+VEL 0.1 se desarrolla actualmente como una aplicación web progresiva (PWA) instalable desde el navegador en teléfonos compatibles. La arquitectura activa utiliza dos dispositivos:
 
----
+- **VEL CORE:** dispositivo principal que recibe y conserva los datos personales.
+- **VEL MÓVIL:** terminal remoto que envía información a CORE y elimina su copia temporal al recibir confirmación de guardado.
 
-## Estructura del Proyecto Gradle (Estándar Nativo)
+> Este repositorio contiene la aplicación web/PWA y el Worker de Cloudflare. No debe interpretarse como una compilación Android nativa ni como evidencia de que exista un APK instalable.
 
-```text
-.
-├── app/
-│   ├── build.gradle.kts       # Configuración del módulo de la aplicación (SDK 35, Jetpack Compose)
-│   ├── proguard-rules.pro
-│   └── src/
-│       ├── main/              # Código fuente Kotlin, recursos Compose y AndroidManifest.xml
-│       └── test/              # 10 Pruebas unitarias de seguridad y ciclo de vida de claves
-├── gradle/
-│   └── wrapper/
-│       ├── gradle-wrapper.jar
-│       └── gradle-wrapper.properties  # Gradle 8.10.2
-├── .github/
-│   └── workflows/
-│       └── android.yml        # Flujo de CI/CD para compilación automática en GitHub Actions
-├── build.gradle.kts           # Configuración raíz de plugins (AGP 8.7.2, Kotlin 2.0.21)
-├── settings.gradle.kts        # Declaración de repositorios (Google, MavenCentral) y módulo :app
-├── gradle.properties
-├── gradlew                    # Script ejecutable de Gradle para Linux / macOS
-├── gradlew.bat                # Script de Gradle para Windows
-└── README.md
-```
+## Arquitectura desplegada
 
----
+| Componente | Repositorio / servicio | Función |
+|---|---|---|
+| Aplicación PWA y API | Este repositorio; Cloudflare Worker `vel-core-cloudflare-01` | Interfaz web, identidad, sesiones, emparejamiento, configuración y API |
+| Datos técnicos | Firebase Authentication y Firestore, proyecto `proyecto-vel` | Identidad autenticada y metadatos técnicos de dispositivos, vínculos, autorizaciones y suscripciones |
+| Relay WebSocket | Repositorio `pb927057-lgtm/server-vel`; Render `server-vel` | Transporte en tiempo real entre CORE y MÓVIL |
+| Custodia personal | Almacenamiento local de VEL CORE | Fotos, vídeos, notas y archivos recibidos |
 
-## Requisitos de Entorno para Compilación Nativa
+La información personal debe permanecer en CORE. El Relay no debe guardar contenido de mensajes o archivos en disco, logs ni nube. Firestore no es un almacén de fotos, vídeos, notas ni archivos.
 
-- **JDK:** Java Development Kit 17 (Temurin o OpenJDK 17).
-- **Android SDK:** API Level 35 (Build-tools 35.0.0).
-- **Gradle:** 8.10.2 (incluido vía Gradle Wrapper).
-- **Arquitectura de Dispositivos Soportada:** Android 8.0 (API 26) o superior (ARM64, x86_64).
+## Principios de funcionamiento
 
----
+- CORE es el destino de custodia de los datos personales.
+- MÓVIL conserva únicamente una copia temporal durante un envío y la elimina tras confirmación de CORE.
+- Si no se puede confirmar la entrega, VEL informa el fallo o estado desconocido; no debe crear una cola persistente ni enviar automáticamente más tarde.
+- El Relay valida tokens, dispositivos, vínculo, autorización y suscripción antes de enrutar datos.
+- La revocación y el reemplazo del móvil se gestionan desde CORE. Si no hay conexión, el estado debe mostrarse como pendiente o desconocido hasta obtener confirmación.
+- La activación de una suscripción depende de la confirmación válida del proveedor de pagos y del webhook; el retorno del navegador no activa por sí solo el servicio.
 
-## Comandos de Compilación
+## Desarrollo local de la PWA
 
-### 1. Ejecutar Suite de Pruebas Unitarias de Seguridad (10 Tests)
+Requisitos: Node.js 24 y npm 10 o compatible con el lockfile.
+
 ```bash
-./gradlew testDebugUnitTest --stacktrace
+npm ci
+npm run dev
 ```
 
-### 2. Generar APK Debug Instalable
+El servidor de desarrollo de Vite se inicia en el puerto 3000.
+
+Comprobaciones locales:
+
 ```bash
-./gradlew assembleDebug --stacktrace
+npm run lint
+npm run build
 ```
-*Ubicación del APK generado:*  
-`app/build/outputs/apk/debug/app-debug.apk`
 
----
+La salida de producción se genera en `dist/`. El despliegue activo se realiza mediante la integración de Cloudflare con GitHub y la configuración del Worker definida en `wrangler.jsonc`.
 
-## Integración Continua (GitHub Actions)
+## Pruebas automatizadas
 
-El repositorio incluye el archivo `.github/workflows/android.yml`. Al subir el proyecto a GitHub:
-1. GitHub Actions detectará automáticamente el archivo de configuración.
-2. Descargará JDK 17 y las dependencias de Android SDK 35.
-3. Ejecutará automáticamente `./gradlew testDebugUnitTest` y `./gradlew assembleDebug`.
-4. El archivo `app-debug.apk` estará disponible para descarga directa en la pestaña **Actions** -> **Artifacts** de tu repositorio.
+La validación de GitHub Actions ejecuta, entre otras, estas comprobaciones:
 
----
+- Instalación reproducible de dependencias y auditoría de seguridad.
+- Compilación de producción y paquete Worker en modo dry-run.
+- Comprobación TypeScript.
+- Validación de manifiesto PWA, service worker y reglas Firebase.
+- Pruebas de regresión de API Cloudflare.
+- Transferencia de archivos con CORE como custodio.
+- Desconexión y reconexión.
+- Cifrado de extremo a extremo y autorización del Relay.
+- Emparejamiento, control de suscripción, revocación y reemplazo del móvil.
 
-## Despliegue en Teléfonos Android
+Las pruebas automatizadas incluyen servicios simulados. Que pasen no demuestra por sí solo que los servicios de producción o dos teléfonos físicos estén conectados correctamente. La verificación final requiere comprobar los endpoints desplegados y realizar una prueba real entre CORE y MÓVIL.
 
-1. Descargar o transferir `app-debug.apk` a los dos dispositivos.
-2. Habilitar la instalación de aplicaciones de origen desconocido.
-3. Instalar el mismo APK en ambos teléfonos:
-   - **Teléfono 1:** Seleccionar rol **VEL CORE**.
-   - **Teléfono 2:** Seleccionar rol **VEL MÓVIL (Terminal)**.
-4. Conectar ambos al mismo servidor Relay ingresando la URL en la pantalla inicial de configuración.
+## Configuración de producción
+
+### Cloudflare Worker
+
+Configurar en el entorno del Worker, no en archivos versionados:
+
+- `FIREBASE_PROJECT_ID`: identificador del proyecto Firebase.
+- `FIREBASE_SERVICE_ACCOUNT`: credencial de servicio Firebase Admin, guardada como secreto.
+- `VEL_RELAY_WSS_URL`: URL WSS del Relay desplegado en Render.
+- Credenciales y secreto de webhook del proveedor de pagos, cuando se habilite el flujo comercial.
+
+### Render Relay
+
+Repositorio: `pb927057-lgtm/server-vel`.
+
+- Build Command: `npm install`
+- Start Command: `npm start`
+- Health Check Path: `/health`
+
+Variables de entorno requeridas:
+
+- `FIREBASE_PROJECT_ID`
+- `FIREBASE_SERVICE_ACCOUNT` (secreto; nunca incluir su contenido en Git)
+- `RELAY_ALLOWED_ORIGINS` (orígenes autorizados de la PWA)
+
+El endpoint `/health` informa si el proceso está activo y el resultado de una lectura de diagnóstico de Firestore. `firebaseAdminConfigured: true` solo indica que hay credenciales configuradas; para confirmar lectura real, `firestoreReadConnectivity` debe mostrar `CONNECTED`.
+
+## Instalación en teléfonos
+
+1. Abrir la URL pública de VEL en el navegador del teléfono.
+2. Utilizar la opción del navegador **Instalar aplicación** o **Añadir a pantalla de inicio**, si está disponible.
+3. Instalar/añadir VEL en ambos teléfonos.
+4. Configurar uno como **VEL CORE** y el otro como **VEL MÓVIL**.
+5. Completar el emparejamiento desde CORE y confirmar que ambos dispositivos aparecen conectados.
+
+La PWA no equivale a una aplicación Android nativa. Una futura versión APK requeriría un proyecto y un proceso de compilación Android específicos, que no se dan por existentes en esta etapa.
