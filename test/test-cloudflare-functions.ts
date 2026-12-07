@@ -1031,6 +1031,15 @@ async function main() {
     const ts = Math.floor(now.getTime() / 1000).toString();
 
     const paymentsMap = new Map<string, PagoProcesadoRecord>();
+    const preferencesMap = new Map<string, any>([
+      ['PREF_1', {
+        preferenceId: 'PREF_1',
+        uid: 'USR_PAY_1',
+        amount: 4500,
+        currencyId: 'ARS',
+        status: 'created'
+      }]
+    ]);
     const subsMap = new Map<string, SuscriptorAdminRecord>([
       [
         'USR_PAY_1',
@@ -1053,6 +1062,11 @@ async function main() {
           getSubscriber: async (uid: string) => subsMap.get(uid) || null,
           getSubscriberPayments: async (uid: string) =>
             Array.from(paymentsMap.values()).filter((p) => p.uid === uid),
+          getPreference: async (id: string) => preferencesMap.get(id) || null,
+          markPreferenceStatus: (id: string, status: 'paid' | 'reverted', paymentId: string) => {
+            const pref = preferencesMap.get(id);
+            if (pref) preferencesMap.set(id, { ...pref, status, paymentId });
+          },
           saveProcessedPayment: (rec: PagoProcesadoRecord) => paymentsMap.set(rec.paymentId, { ...rec }),
           updateProcessedPayment: (id: string, patch: any) => {
             const cur = paymentsMap.get(id);
@@ -1110,6 +1124,24 @@ async function main() {
     const firstBody = await first.json();
     assert.equal(firstBody.grantedDays, 30);
     assert.equal(firstBody.estado, 'activo');
+
+    // Un pago aprobado con referencia externa correcta pero sin preferencia
+    // VEL registrada no puede activar ni renovar la cuenta.
+    const untrackedPayment = await processVerifiedPaymentAtomic(
+      store as any,
+      {
+        id: 'PAY_UNTRACKED',
+        status: 'approved',
+        external_reference: 'USR_PAY_1',
+        transaction_amount: 4500,
+        currency_id: 'ARS',
+        metadata: { circuito: 'checkout_pro', preference_id: 'PREF_NOT_CREATED_BY_VEL' }
+      },
+      { monto: 4500, moneda: 'ARS', periodicidad: 'mensual', actualizadoEl: '2026-11-01T00:00:00.000Z' },
+      now
+    );
+    assert.equal(untrackedPayment.ok, false);
+    assert.equal(paymentsMap.has('PAY_UNTRACKED'), false);
 
     const dup = await handlePaymentWebhook({ request: makeReq(), env }, deps);
     assert.equal(dup.status, 200);
