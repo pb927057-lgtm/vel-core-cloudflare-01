@@ -151,6 +151,9 @@ export class VelTransferManager {
     if (this.role === role) return;
     this.role = role;
     if (role === 'TERMINAL') {
+      // Cada entrada al rol MÓVIL debe repetir la limpieza: el teléfono pudo
+      // haber sido CORE y haber guardado información desde la última sesión MÓVIL.
+      this.hasPurgedLegacyTerminalItems = false;
       // Ocultar de inmediato cualquier dato que pudiera haberse cargado antes
       // de recuperar el rol persistido; la limpieza física continúa a continuación.
       this.items = [];
