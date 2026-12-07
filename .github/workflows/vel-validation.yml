@@ -43,7 +43,7 @@ jobs:
           node -e "const f = JSON.parse(require('fs').readFileSync('firebase.json', 'utf8')); if (f.firestore?.rules !== 'firestore.rules') throw new Error('Firestore rules must be registered in firebase.json')"
           node -e "const f = JSON.parse(require('fs').readFileSync('.firebaserc', 'utf8')); if (f.projects?.default !== 'proyecto-vel') throw new Error('Firebase default project must be proyecto-vel')"
           node -e "const r = require('fs').readFileSync('firestore.rules', 'utf8'); const n = (r.match(/email_verified == true/g) || []).length; if (n < 3) throw new Error('Firestore must require verified email for subscriber and contract creation')"
-          node -e "const h = require('fs').readFileSync('index.html', 'utf8'); if (!h.includes('<meta name=\\"referrer\\" content=\\"no-referrer\\"')) throw new Error('Activation return tokens must not leak via Referer headers')"
+          node -e 'const h = require("fs").readFileSync("index.html", "utf8"); if (!h.includes(`<meta name="referrer" content="no-referrer"`)) throw new Error("Activation return tokens must not leak via Referer headers")'
           if grep -q "handleShareTargetPost" public/sw.js; then echo "Share Target persistence handler must be removed"; exit 1; fi
       - name: Cloudflare API regression tests
         run: npx tsx test/test-cloudflare-functions.ts
