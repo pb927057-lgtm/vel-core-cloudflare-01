@@ -181,6 +181,24 @@ async function runAllRelayTests() {
     await unconfiguredServer.stop();
   }
 
+  console.log('[PRUEBA 0B] Health check confirma Relay con credenciales Firebase...');
+  const configuredServer = new VelRelayServer({
+    port: 0,
+    hasDbCredentials: () => true,
+    allowedOrigins: ['https://vel-core-cloudflare-01.pb927057.workers.dev']
+  });
+  const configuredPort = await configuredServer.start();
+  try {
+    const healthResponse = await fetch(`http://127.0.0.1:${configuredPort}/health`);
+    const healthBody = await healthResponse.json() as { status?: string; firebaseAdminConfigured?: boolean };
+    if (healthResponse.status !== 200 || healthBody.status !== 'UP' || healthBody.firebaseAdminConfigured !== true) {
+      throw new Error('Health check debe responder 200/UP cuando Firebase Admin está configurado');
+    }
+    console.log(' -> PASÓ: Health check confirma configuración Firebase.');
+  } finally {
+    await configuredServer.stop();
+  }
+
   const verifyToken = async (authHeader?: string) => {
     if (!authHeader?.startsWith('Bearer tok-')) {
       return { authenticated: false as const, reason: 'invalid_token' as const, message: 'Token inválido' };
