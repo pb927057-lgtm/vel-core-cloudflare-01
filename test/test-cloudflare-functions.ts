@@ -962,7 +962,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_MP_1',
           email: 'cliente@vel.test',
-          claims: {}
+          claims: { email: 'cliente@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         getPricing: async () => ({
           monto: 4500,
@@ -1248,7 +1248,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_UNICO_1',
           email: 'unico@vel.test',
-          claims: { firebase: { sign_in_provider: 'emailLink' } }
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         hasDbCredentials: () => true,
         getDeviceStore: () => store,
@@ -1302,7 +1302,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_UNICO_1',
           email: 'unico@vel.test',
-          claims: { firebase: { sign_in_provider: 'emailLink' } }
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         hasDbCredentials: () => true,
         getDeviceStore: () => store,
@@ -1358,7 +1358,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_UNICO_1',
           email: 'unico@vel.test',
-          claims: { firebase: { sign_in_provider: 'emailLink' } }
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         hasDbCredentials: () => true,
         getDeviceStore: () => store,
@@ -1383,7 +1383,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_UNICO_1',
           email: 'unico@vel.test',
-          claims: { firebase: { sign_in_provider: 'emailLink' } }
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         hasDbCredentials: () => true,
         getDeviceStore: () => store,
@@ -1412,7 +1412,7 @@ async function main() {
           authenticated: true,
           uid: 'USR_UNICO_1',
           email: 'unico@vel.test',
-          claims: { firebase: { sign_in_provider: 'emailLink' } }
+          claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
         }),
         hasDbCredentials: () => true,
         getDeviceStore: () => store,
@@ -1536,7 +1536,7 @@ async function main() {
         authenticated: true as const,
         uid: 'USR_CONTRATO_12',
         email: 'contrato@vel.test',
-        claims: { firebase: { sign_in_provider: 'emailLink' } }
+        claims: { email: 'unico@vel.test', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
       });
 
       // 1. Usuario sin aceptación no pasa contrato ni create-preference
