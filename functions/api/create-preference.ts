@@ -240,8 +240,14 @@ export async function handleCreatePreference(
       403,
       {
         success: false,
-        code: 'ANONYMOUS_NOT_ALLOWED',
-        error: 'Para contratar una suscripción debes iniciar sesión con tu correo electrónico.'
+        code:
+          tokenCheck.claims?.firebase?.sign_in_provider && tokenCheck.claims.firebase.sign_in_provider !== 'anonymous'
+            ? 'EMAIL_NOT_VERIFIED'
+            : 'ANONYMOUS_NOT_ALLOWED',
+        error:
+          tokenCheck.claims?.firebase?.sign_in_provider && tokenCheck.claims.firebase.sign_in_provider !== 'anonymous'
+            ? 'Debes verificar tu correo electrónico antes de contratar una suscripción.'
+            : 'Para contratar una suscripción debes iniciar sesión con tu correo electrónico.'
       },
       corsHeaders
     );
