@@ -59,6 +59,10 @@ import {
   defaultRecordContractAcceptance,
   handleAccountRequest
 } from '../functions/api/account';
+import {
+  SUBSCRIPTION_PASS_CONFIG_KEY,
+  syncPersistedDeviceSession
+} from '../src/services/deviceIdentityService';
 
 let passed = 0;
 let total = 0;
@@ -1828,6 +1832,60 @@ async function main() {
       globalThis.fetch = originalFetch;
       clearOAuthTokenCacheForTests();
     }
+  });
+
+  await runCheck('12. syncPersistedDeviceSession elimina el pase local cuando el servidor ya confirma la vinculación', async () => {
+    const config = new Map<string, string>([[SUBSCRIPTION_PASS_CONFIG_KEY, 'pase-consumido-respuesta-perdida']]);
+    let identity: any = {
+      deviceId: 'VEL-CORE-SYNC-1234567890',
+      role: 'CORE',
+      fingerprint: 'AA:BB',
+      publicKeySpkiBase64: 'public-key',
+      signingPublicKeySpkiBase64: 'signing-key',
+      firebaseAuthUid: 'AUTH_SYNC',
+      registrationStatus: 'registered',
+      activeLinkId: null,
+      pairedPeerDeviceId: null,
+      pairedPeerPublicKeySpkiBase64: null,
+      subscriptionUid: null,
+      lastServerError: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z'
+    };
+    const storage: any = {
+      getIdentity: async () => identity,
+      saveIdentity: async (next: any) => { identity = next; },
+      getConfig: async (key: string) => config.get(key) ?? null,
+      deleteConfig: async (key: string) => { config.delete(key); }
+    };
+    const fetchFn = (async () => new Response(JSON.stringify({
+      success: true,
+      device: {
+        deviceId: identity.deviceId,
+        role: 'CORE',
+        status: 'registered',
+        activeLinkId: null,
+        pairedPeerDeviceId: null,
+        subscriptionUid: 'USR_SYNC_CONFIRMED'
+      },
+      subscriptionStatus: {
+        linked: true,
+        active: true,
+        estado: 'activo',
+        venceEl: '2027-01-01T00:00:00.000Z',
+        verification: 'verified',
+        reason: 'Suscripción mensual vigente.'
+      }
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+
+    const result = await syncPersistedDeviceSession({
+      storage,
+      getFreshToken: async () => 'technical-device-token',
+      fetchFn
+    });
+    assert.equal(result?.synced, true);
+    assert.equal(result?.identity.subscriptionUid, 'USR_SYNC_CONFIRMED');
+    assert.equal(config.has(SUBSCRIPTION_PASS_CONFIG_KEY), false);
   });
 
   console.log(`\n====================================================`);
