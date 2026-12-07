@@ -11,6 +11,7 @@ import {
 import {
   ConsumedSubscriptionPassRecord,
   createFirestoreRestDeviceStore,
+  deactivateAccountAndDevicesAtomic,
   DeviceTransactionStore
 } from '../cloudflare/shared/deviceAuthService';
 import { createFirestoreRestPaymentStore, processVerifiedPaymentAtomic } from '../cloudflare/shared/paymentRenewalService';
@@ -2090,6 +2091,98 @@ async function main() {
     assert.equal(result.success, true);
     assert.equal(result.identity?.subscriptionUid, 'USR_COMMERCIAL_CONFIRMED');
     assert.equal(config.has(SUBSCRIPTION_PASS_CONFIG_KEY), false);
+  });
+
+  await runCheck('14. deactivateAccountAndDevicesAtomic completa todas las lecturas Firestore antes de revocar', async () => {
+    const subscriptionUid = 'USR_DEACTIVATION_TX_TEST';
+    const store = createMemoryDeviceStore({
+      uid: subscriptionUid,
+      estado: 'activo',
+      plan: 'mensual',
+      fechaAlta: '2026-12-01T00:00:00.000Z',
+      venceEl: '2027-01-01T00:00:00.000Z',
+      modalidadComercial: 'manual_30d',
+      altaCompletadaEl: '2026-12-01T00:00:00.000Z',
+      ultimaActualizacion: '2026-12-01T00:00:00.000Z'
+    } as SuscriptorAdminRecord);
+
+    const core = {
+      deviceId: 'VEL-CORE-DEACTIVATE1',
+      role: 'CORE',
+      authUid: 'AUTH_DEACTIVATION',
+      publicKeySpkiBase64: 'core-public-key',
+      signingPublicKeySpkiBase64: 'core-signing-key',
+      fingerprint: 'AA:BB',
+      status: 'paired',
+      activeLinkId: 'LINK_DEACTIVATION_TX',
+      pairedPeerDeviceId: 'VEL-MOV-DEACTIVATE1',
+      subscriptionUid,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastSeenAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      revokedAt: null,
+      revokedReason: null
+    } as DeviceRecord;
+    const terminal = {
+      ...core,
+      deviceId: 'VEL-MOV-DEACTIVATE1',
+      role: 'TERMINAL',
+      authUid: 'AUTH_TERMINAL_DEACTIVATION',
+      activeLinkId: 'LINK_DEACTIVATION_TX',
+      pairedPeerDeviceId: core.deviceId
+    } as DeviceRecord;
+    const link = {
+      linkId: 'LINK_DEACTIVATION_TX',
+      coreDeviceId: core.deviceId,
+      terminalDeviceId: terminal.deviceId,
+      coreAuthUid: core.authUid,
+      terminalAuthUid: terminal.authUid,
+      coreFingerprint: core.fingerprint,
+      terminalFingerprint: terminal.fingerprint,
+      corePublicKeySpkiBase64: core.publicKeySpkiBase64,
+      terminalPublicKeySpkiBase64: terminal.publicKeySpkiBase64,
+      subscriptionUid,
+      status: 'active',
+      sasVerified: true,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      activatedAt: '2026-12-01T00:00:00.000Z',
+      revokedAt: null,
+      revokedByDeviceId: null,
+      revocationReason: null
+    } as DeviceLinkRecord;
+    const authorization = {
+      authorizationId: link.linkId,
+      linkId: link.linkId,
+      coreDeviceId: core.deviceId,
+      terminalDeviceId: terminal.deviceId,
+      coreAuthUid: core.authUid,
+      terminalAuthUid: terminal.authUid,
+      subscriptionUid,
+      status: 'active',
+      permissions: ['RELAY_CONNECT'],
+      grantedAt: '2026-12-01T00:00:00.000Z',
+      revokedAt: null,
+      revokedByDeviceId: null,
+      lastActivityAt: '2026-12-01T00:00:00.000Z'
+    } as AuthorizationRecord;
+
+    await store.runTransaction(async (ctx) => {
+      ctx.createDevice(core);
+      ctx.createDevice(terminal);
+      ctx.createLink?.(link);
+      ctx.createAuthorization?.(authorization);
+    });
+
+    const outcome = await deactivateAccountAndDevicesAtomic(
+      store,
+      subscriptionUid,
+      'test_account_deactivation',
+      new Date('2026-12-07T12:00:00.000Z')
+    );
+    assert.equal(outcome.ok, true);
+    assert.deepEqual(new Set(outcome.revokedDeviceIds), new Set([core.deviceId, terminal.deviceId]));
+    assert.deepEqual(outcome.revokedLinkIds, [link.linkId]);
+    assert.equal(outcome.subscriber?.estado, 'cancelado');
   });
 
   console.log(`\n====================================================`);
