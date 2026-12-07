@@ -46,16 +46,6 @@ export async function handleCancelSubscription(
   const verifyTokenFn = deps.verifyToken || ((hdr?: string) => verifyUserTokenStrict(hdr, env));
   const tokenCheck = await verifyTokenFn(authHeader, env);
 
-  if (!isNonAnonymousFirebaseToken(tokenCheck.claims)) {
-    const provider = tokenCheck.claims?.firebase?.sign_in_provider;
-    return jsonResponse(403, {
-      code: provider && provider !== 'anonymous' ? 'EMAIL_NOT_VERIFIED' : 'ANONYMOUS_NOT_ALLOWED',
-      error: provider && provider !== 'anonymous'
-        ? 'Debes verificar tu correo electrónico antes de cancelar la suscripción.'
-        : 'La cancelación requiere una sesión comercial autenticada.'
-    });
-  }
-
   if (!tokenCheck.authenticated) {
     if (tokenCheck.reason === 'pending_config') {
       return jsonResponse(503, {
@@ -69,6 +59,16 @@ export async function handleCancelSubscription(
 
     return jsonResponse(401, {
       error: 'No autorizado. Se requiere iniciar sesión.'
+    });
+  }
+
+  if (!isNonAnonymousFirebaseToken(tokenCheck.claims)) {
+    const provider = tokenCheck.claims?.firebase?.sign_in_provider;
+    return jsonResponse(403, {
+      code: provider && provider !== 'anonymous' ? 'EMAIL_NOT_VERIFIED' : 'ANONYMOUS_NOT_ALLOWED',
+      error: provider && provider !== 'anonymous'
+        ? 'Debes verificar tu correo electrónico antes de cancelar la suscripción.'
+        : 'La cancelación requiere una sesión comercial autenticada.'
     });
   }
 
