@@ -7,15 +7,15 @@ import {
   DeviceLinkRecord,
   DeviceRecord,
   SuscriptorAdminRecord
-} from './shared/types';
+} from '../server-vel-repo/shared/types';
 import {
   DeviceTransactionContext,
   DeviceTransactionStore
-} from './shared/deviceAuthService';
+} from '../server-vel-repo/shared/deviceAuthService';
 import {
   generateDeviceCryptoMaterial,
   generateRandomDeviceId
-} from './crypto/deviceCrypto';
+} from '../src/crypto/deviceCrypto';
 
 function withTimeout<T>(promise: Promise<T>, ms: number, errorMsg: string): Promise<T> {
   let timer: NodeJS.Timeout;
@@ -156,7 +156,7 @@ async function authenticateDirectSocket(
 async function runAllRelayTests() {
   console.log('=== PRUEBAS UNITARIAS DEL SERVIDOR RELAY SIMPLIFICADO (VEL 0.1) ===\n');
 
-  const testDataDir = path.join(process.cwd(), 'test-data');
+  const testDataDir = path.join(process.cwd(), 'server-vel', 'test-data');
   if (fs.existsSync(testDataDir)) {
     fs.rmSync(testDataDir, { recursive: true, force: true });
   }
@@ -650,7 +650,7 @@ async function runAllRelayTests() {
 
     await runPairingConcurrencyTests(testDataDir, verifyToken, validHeaders);
 
-    console.log('\n=== RESULTADO FINAL: TODAS LAS PRUEBAS DE server-vel-repo/test-relay.ts PASARON ===\n');
+    console.log('\n=== RESULTADO FINAL: TODAS LAS PRUEBAS DE server-vel/test-relay.ts PASARON ===\n');
   } finally {
     try {
       coreWs?.close();
