@@ -243,7 +243,7 @@ function makeVerifyTokenFn() {
         authenticated: true as const,
         uid,
         email: `${uid}@vel.test`,
-        claims: { firebase: { sign_in_provider: 'emailLink' } }
+        claims: { email: `${uid}@vel.test`, email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
       };
     }
     if (!raw.startsWith('valid-token-')) {
@@ -329,6 +329,7 @@ async function createSignedMockFirebaseJwt(
     iat: nowSec - 60,
     exp: nowSec + 3600,
     email: 'titular@vel.test',
+    email_verified: true,
     firebase: { sign_in_provider: 'emailLink' },
     ...payloadOverrides
   };
