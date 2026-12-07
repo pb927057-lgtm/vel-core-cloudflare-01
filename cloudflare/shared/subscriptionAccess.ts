@@ -11,7 +11,7 @@ import {
   utf8ToBytes
 } from './webCrypto';
 
-export const GRACE_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
+export const GRACE_PERIOD_MS = 10 * 24 * 60 * 60 * 1000;
 export const DEFAULT_SUBSCRIPTION_PASS_TTL_MS = 48 * 60 * 60 * 1000;
 
 export interface SubscriberAccessEvaluation {
@@ -19,7 +19,7 @@ export interface SubscriberAccessEvaluation {
   estado: SubscriberStatus | 'no_registrado';
   venceEl: string | null;
   reason: string;
-  shouldPersistEstado?: 'vencido' | 'suspendido';
+  shouldPersistEstado?: 'en_gracia' | 'vencido' | 'suspendido';
 }
 
 export interface LiveSubscriptionLookupStore {
@@ -57,7 +57,7 @@ export function evaluateSubscriberAccess(
   const nowMs = now.getTime();
   const estado = subData.estado || 'pendiente_pago';
 
-  if (estado === 'activo') {
+  if (estado === 'activo' || estado === 'vencido' || estado === 'suspendido') {
     const venceMs = subData.venceEl ? Date.parse(subData.venceEl) : NaN;
     if (!Number.isNaN(venceMs) && venceMs > nowMs) {
       return {
@@ -69,6 +69,16 @@ export function evaluateSubscriberAccess(
     }
 
     const elapsedSinceExpiry = Number.isNaN(venceMs) ? GRACE_PERIOD_MS : nowMs - venceMs;
+    if (elapsedSinceExpiry >= 0 && elapsedSinceExpiry < GRACE_PERIOD_MS) {
+      return {
+        active: true,
+        estado: 'en_gracia',
+        venceEl: subData.venceEl || null,
+        shouldPersistEstado: 'en_gracia',
+        reason: 'Tu período abonado venció. El servicio continúa activo durante los 10 días de tolerancia; realiza el pago manual para mantenerlo.'
+      };
+    }
+
     const nextEstado: 'vencido' | 'suspendido' =
       elapsedSinceExpiry >= GRACE_PERIOD_MS ? 'suspendido' : 'vencido';
 
@@ -78,7 +88,7 @@ export function evaluateSubscriberAccess(
       venceEl: subData.venceEl || null,
       shouldPersistEstado: nextEstado,
       reason:
-        'Tu período mensual de 30 días venció. Tus copias locales siguen intactas; renueva tu suscripción para reactivar el envío.'
+        'Finalizaron los 10 días de tolerancia. El acceso está suspendido hasta que realices un nuevo pago manual.'
     };
   }
 
@@ -89,12 +99,13 @@ export function evaluateSubscriberAccess(
       ? Date.parse(subData.venceEl)
       : NaN;
 
-    if (!Number.isNaN(graceStartMs) && nowMs - graceStartMs < GRACE_PERIOD_MS) {
+    const elapsedGraceMs = nowMs - graceStartMs;
+    if (!Number.isNaN(graceStartMs) && elapsedGraceMs >= 0 && elapsedGraceMs < GRACE_PERIOD_MS) {
       return {
         active: true,
         estado: 'en_gracia',
         venceEl: subData.venceEl || null,
-        reason: 'Suscripción dentro del período de gracia de 7 días.'
+        reason: 'Suscripción dentro del período de tolerancia de 10 días.'
       };
     }
 
@@ -104,7 +115,7 @@ export function evaluateSubscriberAccess(
       venceEl: subData.venceEl || null,
       shouldPersistEstado: 'suspendido',
       reason:
-        'El período de gracia de 7 días ha finalizado. Renueva tu suscripción para reactivar el envío entre tus teléfonos.'
+        'El período de tolerancia de 10 días ha finalizado. Realiza un nuevo pago manual para reactivar el envío entre tus teléfonos.'
     };
   }
 
@@ -151,7 +162,7 @@ export async function resolveLiveSubscriptionStatus(
   try {
     const sub = await store.getSubscriber(cleanUid);
     const evalRes = evaluateSubscriberAccess(sub, now);
-    if (!evalRes.active && evalRes.shouldPersistEstado && store.updateSubscriberStatus) {
+    if (evalRes.shouldPersistEstado && store.updateSubscriberStatus) {
       try {
         await store.updateSubscriberStatus(cleanUid, {
           estado: evalRes.shouldPersistEstado,

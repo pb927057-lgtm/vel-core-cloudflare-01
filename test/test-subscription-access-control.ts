@@ -999,8 +999,8 @@ async function runTests() {
     // Dejamos los sockets conectados y primero enviamos un heartbeat / estado activo, luego vencemos sin reconectar!
     dbMemory.subscribers.set(subUidA, {
       ...activeSubscriber(subUidA),
-      estado: 'vencido',
-      venceEl: new Date(Date.now() - 3600_000).toISOString()
+      estado: 'suspendido',
+      venceEl: new Date(Date.now() - 11 * 24 * 3600_000).toISOString()
     });
 
     // Forzamos que movClient considere su estado de UI activo para disparar RELAY_DATA por socket activo,
@@ -1022,8 +1022,8 @@ async function runTests() {
     // AHORA vencer la suscripción EN CALIENTE sin desconectar ninguno de los dos WebSockets!
     dbMemory.subscribers.set(subUidA, {
       ...activeSubscriber(subUidA),
-      estado: 'vencido',
-      venceEl: new Date(Date.now() - 3600_000).toISOString()
+      estado: 'suspendido',
+      venceEl: new Date(Date.now() - 11 * 24 * 3600_000).toISOString()
     });
 
     let sawRevocationNotice = false;
@@ -1040,7 +1040,7 @@ async function runTests() {
     await waitFor(
       () =>
         movClient!.getSnapshot().subscriptionStatus?.active === false &&
-        movClient!.getSnapshot().subscriptionStatus?.estado === 'vencido',
+        movClient!.getSnapshot().subscriptionStatus?.estado === 'suspendido',
       4000,
       'Relay detecta vencimiento en vivo durante sesión LINKED'
     );

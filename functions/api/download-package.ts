@@ -188,22 +188,22 @@ export async function handleDownloadPackage(
     const subData = await getSubscriberFn(uid, env);
     const evalRes = evaluateSubscriberAccess(subData, now);
 
-    if (!evalRes.active) {
-      if (evalRes.shouldPersistEstado) {
-        try {
-          await updateStatusFn(
-            uid,
-            {
-              estado: evalRes.shouldPersistEstado,
-              ultimaActualizacion: nowIso
-            },
-            env
-          );
-        } catch (err) {
-          console.warn('Advertencia actualizando estado vencido/suspendido en Firestore:', err);
-        }
+    if (evalRes.shouldPersistEstado) {
+      try {
+        await updateStatusFn(
+          uid,
+          {
+            estado: evalRes.shouldPersistEstado,
+            ultimaActualizacion: nowIso
+          },
+          env
+        );
+      } catch (err) {
+        console.warn('Advertencia actualizando estado de suscripción en Firestore:', err);
       }
+    }
 
+    if (!evalRes.active) {
       return jsonResponse(
         403,
         {

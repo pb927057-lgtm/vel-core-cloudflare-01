@@ -298,7 +298,6 @@ export async function handleAccountRequest(
       const evaluation = evaluateSubscriberAccess(subscriber, now);
       if (
         subscriber &&
-        !evaluation.active &&
         evaluation.shouldPersistEstado &&
         store.updateSubscriberStatus
       ) {

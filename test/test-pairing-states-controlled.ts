@@ -811,7 +811,7 @@ async function runTests() {
       subscriptionStatus: {
         linked: true,
         active: false,
-        estado: 'vencido',
+        estado: 'suspendido',
         verification: 'verified',
         reason: 'Suscripción vencida vigente.'
       }
@@ -820,8 +820,8 @@ async function runTests() {
       coreClient.getSnapshot().pairingSession?.stage === 'CANCELLED' &&
         coreClient.getSnapshot().lastPairingErrorCode === 'SUBSCRIPTION_EXPIRED' &&
         coreClient.getSnapshot().subscriptionStatus?.active === false &&
-        coreClient.getSnapshot().subscriptionStatus?.estado === 'vencido',
-      'Error de suscripción de la oferta vigente es reconocido y conserva subscriptionStatus'
+        coreClient.getSnapshot().subscriptionStatus?.estado === 'suspendido',
+      'Error de suscripción de la oferta vigente se muestra como suspendida y conserva subscriptionStatus'
     );
 
     // Restaurar subscriptionStatus activa en CORE para las pruebas siguientes

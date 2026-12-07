@@ -511,11 +511,11 @@ async function runAllRelayTests() {
     subDb.subscribers.set(subUid, {
       uid: subUid,
       email: 'suscriptor@vel.com',
-      estado: 'vencido',
+      estado: 'suspendido',
       plan: 'Suscripción mensual VEL',
       modalidadComercial: 'manual_30d',
-      fechaAlta: new Date(Date.now() - 31 * 86_400_000).toISOString(),
-      venceEl: new Date(Date.now() - 86_400_000).toISOString()
+      fechaAlta: new Date(Date.now() - 41 * 86_400_000).toISOString(),
+      venceEl: new Date(Date.now() - 11 * 86_400_000).toISOString()
     });
 
     const coreSubMat = await generateDeviceCryptoMaterial('CORE');

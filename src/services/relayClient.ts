@@ -1049,9 +1049,9 @@ export class VelRelayClient implements RelayClientContract {
           this.subscriptionStatus = {
             linked: true,
             active: false,
-            estado: 'vencido',
+            estado: 'suspendido',
             verification: 'verified',
-            reason: String(msg.message || 'Suscripción mensual vencida.')
+            reason: String(msg.message || 'Finalizó el período de tolerancia de 10 días.')
           };
         } else if (errorCode === 'SUBSCRIPTION_ACCOUNT_MISMATCH') {
           this.subscriptionStatus = {
@@ -1111,9 +1111,9 @@ export class VelRelayClient implements RelayClientContract {
           this.subscriptionStatus = {
             linked: true,
             active: false,
-            estado: 'vencido',
+            estado: 'suspendido',
             verification: 'verified',
-            reason: String(msg.message || 'Tu suscripción mensual venció. Renueva en Blogger para reactivar el envío.')
+            reason: String(msg.message || 'Finalizó el período de tolerancia de 10 días. Renueva manualmente para reactivar el envío.')
           };
           this.emit();
         } else if (reason === 'SUBSCRIPTION_ACCOUNT_MISMATCH') {

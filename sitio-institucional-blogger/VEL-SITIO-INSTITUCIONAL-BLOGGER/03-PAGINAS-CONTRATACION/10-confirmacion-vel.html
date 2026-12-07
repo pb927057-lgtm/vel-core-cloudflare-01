@@ -34,7 +34,7 @@
     <ul>
       <li><strong>1. Notificación webhook de Mercado Pago:</strong> tras abonar en el Paso 4, Mercado Pago envía una notificación firmada a <code>POST /api/payment-webhook</code> en Cloudflare Workers.</li>
       <li><strong>2. Validación de firma y consulta directa a la API:</strong> el servidor valida <code>x-signature</code>, consulta el pago y la orden en Mercado Pago y verifica el importe y la moneda contra tu preferencia registrada.</li>
-      <li><strong>3. Habilitación atómica en Firestore:</strong> únicamente cuando el pago figura <code>approved</code>, el backend acredita 30 días en <code>suscriptores/{uid}</code> y habilita el Paso 5 (Descargar VEL).</li>
+      <li><strong>3. Habilitación atómica en Firestore:</strong> únicamente cuando el pago figura <code>approved</code>, el backend acredita 30 días en <code>suscriptores/{uid}</code> y habilita el Paso 5 (Descargar VEL). Tras el vencimiento, el acceso continúa activo 10 días adicionales como tolerancia para renovar manualmente.</li>
     </ul>
   </section>
 

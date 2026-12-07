@@ -36,7 +36,7 @@
     <div class="vel-plan-card">
       <div class="vel-kv-label" data-vel-plan-name>Suscripción mensual VEL</div>
       <div class="vel-plan-price" data-vel-price>Consultando precio vigente...</div>
-      <p data-vel-frequency>Mercado Pago Checkout Pro por períodos de 30 días (ARS), sin renovación automática ni débitos automáticos.</p>
+      <p data-vel-frequency>Mercado Pago Checkout Pro: 30 días de servicio por pago, más 10 días de tolerancia activa. Renovación manual, sin débitos automáticos.</p>
     </div>
     <p>Al acreditarse tu pago en el servidor, se habilita tu acceso e instalación de VEL (<code>https://vel-core-cloudflare-01.pb927057.workers.dev/</code>) vinculado a tu identidad única en Firebase (<code>proyecto-vel</code>).</p>
   </section>
@@ -44,10 +44,10 @@
   <section class="vel-panel">
     <h2>Circuito oficial de cinco pasos</h2>
     <ul>
-      <li><strong>Paso 1 — Contratar VEL:</strong> consultás la tarifa oficial vigente obtenida del backend y la modalidad <code>manual_30d</code> sin renovación automática.</li>
+      <li><strong>Paso 1 — Contratar VEL:</strong> consultás la tarifa oficial vigente obtenida del backend y la modalidad <code>manual_30d</code>, con 30 días de servicio y 10 días de tolerancia activa, sin renovación automática.</li>
       <li><strong>Paso 2 — Términos y Condiciones:</strong> leés el Contrato de Uso y marcás tu aceptación expresa antes de registrar tu cuenta.</li>
       <li><strong>Paso 3 — Registro del suscriptor en la base de datos:</strong> iniciás sesión con enlace por correo (Firebase Authentication) y el backend registra tu cuenta en <code>suscriptores/{uid}</code> y la aceptación contractual.</li>
-      <li><strong>Paso 4 — Pago mediante Mercado Pago:</strong> abonás el período de 30 días mediante Mercado Pago Checkout Pro. El retorno del navegador no habilita el servicio; el acceso depende del webhook verificado en el servidor.</li>
+      <li><strong>Paso 4 — Pago mediante Mercado Pago:</strong> abonás manualmente 30 días mediante Mercado Pago Checkout Pro; al vencer, disponés de 10 días adicionales de tolerancia activa para renovar. El retorno del navegador no habilita el servicio; el acceso depende del webhook verificado en el servidor.</li>
       <li><strong>Paso 5 — Descargar VEL:</strong> una vez confirmado el pago por el backend, se habilita el acceso para abrir e instalar VEL.</li>
     </ul>
   </section>

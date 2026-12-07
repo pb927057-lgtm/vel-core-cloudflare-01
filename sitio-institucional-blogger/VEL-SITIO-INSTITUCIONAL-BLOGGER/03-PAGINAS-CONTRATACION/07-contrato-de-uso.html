@@ -1,7 +1,7 @@
 <article class="vel-page" data-vel-flow="paso-2">
   <span class="vel-area-badge">Área B · Paso 2 de 5</span>
   <h1>Términos y Condiciones</h1>
-  <p class="vel-page-subtitle"><strong>Lectura obligatoria del Contrato de Uso y aceptación verificable antes del Registro.</strong></p>
+  <p class="vel-page-subtitle"><strong>Lectura obligatoria del Contrato de Uso y aceptación verificable antes del pago.</strong></p>
 
   <nav class="vel-stepper" aria-label="Pasos de contratación de VEL">
     <a class="vel-step" href="/p/contratar-vel.html">
@@ -35,24 +35,25 @@
     <section class="vel-panel">
       <h2>1. Objeto y modalidad de suscripción mensual</h2>
       <p>El presente contrato regula el uso comercial de la aplicación web <strong>VEL</strong> (<span data-vel-plan-name>Suscripción Mensual VEL</span>), integrada por la arquitectura de custodia principal (<strong>VEL CORE</strong>) y terminal móvil (<strong>VEL MÓVIL</strong>).</p>
-      <p>La contratación se realiza exclusivamente bajo la modalidad de <strong>suscripción mensual recurrente en pesos argentinos (ARS)</strong> mediante Mercado Pago. El valor mensual vigente se informa siempre desde la configuración centralizada del servidor antes de iniciar el pago.</p>
+      <p>La contratación se realiza mediante <strong>pago manual por Mercado Pago Checkout Pro</strong>, en pesos argentinos (ARS). Cada pago aprobado habilita 30 días de servicio. No existe renovación automática ni se realizan débitos automáticos. El valor vigente se informa desde el servidor antes de iniciar cada pago.</p>
     </section>
 
     <section class="vel-panel">
       <h2>2. Confirmación efectiva del pago y acceso web</h2>
       <p>El inicio de una autorización en Mercado Pago o el simple regreso del navegador al sitio institucional <strong>no</strong> confirman la suscripción ni habilitan el acceso a VEL.</p>
-      <p>El acceso a la aplicación web se habilita únicamente cuando el servidor valida criptográficamente la notificación oficial (webhook) de Mercado Pago, verifica el estado aprobado en la API y registra la autorización en la cuenta del suscriptor.</p>
+      <p>El acceso se habilita únicamente cuando el servidor valida la notificación oficial (webhook) de Mercado Pago, consulta el estado aprobado en la API y registra el pago en la cuenta del suscriptor. El regreso del navegador o una captura de pantalla no acreditan el pago.</p>
     </section>
 
     <section class="vel-panel">
-      <h2>3. Vigencia, renovaciones y cancelación sin permanencia</h2>
-      <p>La suscripción se renueva mensualmente de forma automática mientras permanezca autorizada. El suscriptor puede cancelar futuras renovaciones en cualquier momento desde <strong>Mi cuenta</strong>, sin permanencia mínima ni penalidades.</p>
-      <p>Ante un pago rechazado, pausa o cancelación de la suscripción, el acceso comercial web se deshabilita automáticamente al perder vigencia el período abonado, sin eliminar la información local custodiada en el dispositivo del usuario.</p>
+      <h2>3. Vigencia, tolerancia y renovación manual</h2>
+      <p>Cada pago aprobado concede <strong>30 días de servicio</strong>. Al finalizar ese período, VEL mantiene el acceso activo durante <strong>10 días adicionales de tolerancia</strong> para que el titular pueda realizar manualmente el siguiente pago.</p>
+      <p>Si no se acredita un nuevo pago al finalizar los 10 días de tolerancia, el acceso a las funciones que requieren suscripción se suspende hasta que se registre un nuevo pago aprobado. No se efectúan renovaciones ni débitos automáticos: cada renovación debe ser iniciada y pagada expresamente por el titular mediante Mercado Pago.</p>
+      <p>La suspensión comercial no elimina las copias ni los datos locales custodiados en VEL CORE.</p>
     </section>
 
     <section class="vel-panel">
       <h2>4. Registro verificable de aceptación</h2>
-      <p>Al confirmar tu aceptación y completar el Registro (Paso 3), el servidor almacena en Firestore (<code>proyecto-vel</code>) una constancia persistente e inmutable con tu identificador de cuenta, la versión del contrato (<code>v1.0-2026-11</code>), el resumen SHA-256 del texto aceptado y la fecha y hora del servidor.</p>
+      <p>Al confirmar tu aceptación y completar el Registro (Paso 3), el servidor almacena en Firestore (<code>proyecto-vel</code>) una constancia persistente e inmutable con tu identificador de cuenta, la versión oficial del contrato (<code>1.2</code>), la URL del contrato, la aceptación expresa y la fecha y hora del servidor.</p>
     </section>
   </div>
 

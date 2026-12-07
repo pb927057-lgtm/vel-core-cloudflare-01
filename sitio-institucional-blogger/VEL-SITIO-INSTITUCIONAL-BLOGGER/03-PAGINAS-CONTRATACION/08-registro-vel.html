@@ -1,7 +1,7 @@
 <article class="vel-page" data-vel-flow="paso-3">
   <span class="vel-area-badge">Área B · Paso 3 de 5</span>
   <h1>Registro del suscriptor en la base de datos</h1>
-  <p class="vel-page-subtitle"><strong>Iniciá sesión o registrate con enlace por correo (Firebase Authentication <code>proyecto-vel</code>) para guardar tu alta de suscriptor y la constancia de aceptación en la base de datos.</strong></p>
+  <p class="vel-page-subtitle"><strong>Iniciá sesión o registrate mediante un enlace de Firebase Authentication (<code>proyecto-vel</code>). El servidor crea tu ficha de suscriptor y registra por separado la aceptación del contrato.</strong></p>
 
   <nav class="vel-stepper" aria-label="Pasos de contratación de VEL">
     <a class="vel-step" href="/p/contratar-vel.html">
@@ -56,7 +56,7 @@
 
   <section class="vel-panel" id="vel-step3-form-panel">
     <h2>Acceso sin contraseña (identidad única VEL)</h2>
-    <p>Ingresá tu correo electrónico para recibir un enlace de acceso único de Firebase Authentication. Con la misma cuenta que usás en VEL, el servidor registrará en <code>suscriptores/{uid}</code> los campos acordados (<code>uid</code>, <code>email</code>, <code>estado</code>, <code>plan</code>, <code>venceEl</code>, <code>modalidadComercial</code>, <code>altaCompletadaEl</code> y <code>bajaSolicitadaEl</code>) junto con la aceptación del contrato.</p>
+    <p>Ingresá tu correo electrónico para recibir un enlace de acceso único de Firebase Authentication. Con la misma cuenta que usarás en VEL, el servidor registrará en <code>suscriptores/{uid}</code> tu UID, estado comercial, plan, fechas y modalidad de pago. El correo se utiliza exclusivamente en Firebase Authentication y no se guarda en el documento de Firestore. La aceptación del contrato queda en <code>suscriptores/{uid}/historial_contratos/1.2</code>.</p>
 
     <form id="vel-form-email-link" class="vel-form">
       <div class="vel-field">
@@ -74,7 +74,7 @@
 
   <section class="vel-panel" id="vel-step3-done-panel" style="display:none;">
     <h2>Suscriptor registrado en la base de datos</h2>
-    <p>Tu cuenta fue autenticada y sincronizada por el backend en <code>suscriptores/{uid}</code> con los campos definidos para VEL:</p>
+    <p>Tu cuenta fue autenticada y sincronizada por el backend en <code>suscriptores/{uid}</code>. El correo permanece en Firebase Authentication; no forma parte del documento comercial de Firestore:</p>
     <div class="vel-kv-list">
       <div class="vel-kv-item">
         <span class="vel-kv-label">UID</span>
