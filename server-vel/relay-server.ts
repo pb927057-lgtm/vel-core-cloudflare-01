@@ -1986,7 +1986,8 @@ export class VelRelayServer {
         reason: pairSubCheck.code || 'SUBSCRIPTION_EXPIRED',
         message:
           pairSubCheck.reason ||
-          'No se pudo validar una suscripción activa para ambos dispositivos.'
+          'No se pudo validar una suscripción activa para ambos dispositivos.',
+        subscriptionStatus: pairSubCheck.subscriptionStatus
       });
       return;
     }
