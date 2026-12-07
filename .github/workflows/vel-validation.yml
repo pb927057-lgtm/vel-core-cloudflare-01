@@ -1,7 +1,7 @@
 name: VEL validation
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   push:
@@ -24,15 +24,10 @@ jobs:
           cache: npm
       - name: Pin npm 10 for existing lockfile compatibility
         run: npm install --global npm@10
-      - name: Resolve dependency overrides in lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit
       - name: Install dependencies
         run: npm ci
-      - name: Report dependency vulnerabilities
-        continue-on-error: true
-        run: |
-          npm audit --json > /tmp/vel-npm-audit.json || true
-          node -e "const a = require('/tmp/vel-npm-audit.json'); const v = a.metadata?.vulnerabilities || {}; console.log('NPM AUDIT:', JSON.stringify(v)); for (const [name, item] of Object.entries(a.vulnerabilities || {})) { const via = (item.via || []).map(x => typeof x === 'string' ? x : {title:x.title, url:x.url, range:x.range, severity:x.severity, cwe:x.cwe}); console.log(name + ': severity=' + item.severity + ', range=' + item.range + ', via=' + JSON.stringify(via) + ', effects=' + JSON.stringify(item.effects) + ', fixAvailable=' + JSON.stringify(item.fixAvailable)); }"
+      - name: Enforce dependency security audit
+        run: npm audit --audit-level=moderate
       - name: Production build
         run: npm run build
       - name: Cloudflare Worker dry-run bundle
@@ -64,15 +59,3 @@ jobs:
           npx tsx test/test-subscription-access-control.ts
       - name: Replace mobile and recovery tests
         run: npx tsx test/test-replace-mobile.ts
-      - name: Commit refreshed security lockfile
-        if: github.event_name == 'push' && github.ref == 'refs/heads/fix/vel-activation-and-ui'
-        run: |
-          if git diff --quiet -- package-lock.json; then
-            echo "Lockfile already synchronized."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          git commit -m "chore: synchronize lockfile security overrides"
-          git push origin "HEAD:$GITHUB_REF_NAME"
