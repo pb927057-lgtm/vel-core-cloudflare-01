@@ -415,7 +415,7 @@ async function runAllRelayTests() {
         type: 'REVOKE_DEVICE',
         coreId: coreRec.deviceId,
         targetTerminalId: termRec.deviceId,
-        reason: 'Prueba revocación'
+        reason: 'Texto privado que no debe guardarse'
       })
     );
     await withTimeout(
@@ -428,6 +428,10 @@ async function runAllRelayTests() {
       2000,
       'REVOCATION_CONFIRMED'
     );
+    const revokedDeviceRecord = db.devices.get(termRec.deviceId);
+    if (revokedDeviceRecord?.revokedReason !== 'revoked_by_core') {
+      throw new Error('La revocación no debe persistir texto libre del cliente en Firestore.');
+    }
 
     coreWs.close();
     termWs.close();
