@@ -24,7 +24,7 @@ El Relay de VEL es **directo y sin nube para tus archivos**:
 
 ## Variables de entorno requeridas
 
-### A. En el servicio donde alojes el Relay (`server-vel-repo/relay-server.ts`)
+### A. En el servicio donde alojes el Relay (`server-vel/relay-server.ts`)
 
 | Variable | Obligatoria | Descripción |
 |---|---|---|
@@ -51,7 +51,7 @@ El Relay de VEL es **directo y sin nube para tus archivos**:
 
 ## Prueba real con dos teléfonos (Paso a paso)
 
-1. Despliega `server-vel-repo/relay-server.ts` en Render con TLS (`wss://...`) y confirma que `https://server-vel.onrender.com/health` devuelva `{"status":"UP","firebaseAdminConfigured":true,...}`.
+1. Despliega `server-vel/relay-server.ts` en Render con TLS (`wss://...`) y confirma que `https://server-vel.onrender.com/health` devuelva `{"status":"UP","firebaseAdminConfigured":true,...}`.
 2. En Cloudflare Workers (`vel-core-cloudflare-01` → *Variables and Secrets*), configura `VEL_RELAY_WSS_URL=wss://server-vel.onrender.com`, `APP_BASE_URL=https://vel-core-cloudflare-01.pb927057.workers.dev` y `FIREBASE_SERVICE_ACCOUNT`, y despliega el Worker.
 3. Verifica en Firebase Console que **Authentication > Sign-in method > Anonymous** y **Email link (passwordless)** estén habilitados, y que `vel-core-cloudflare-01.pb927057.workers.dev` esté en **Authorized domains**.
 4. **Teléfono 1 (VEL CORE):** Abre la PWA desde Cloudflare Workers, sigue el Paso 1 para **instalar VEL como app en tu pantalla** y luego ábrela desde su ícono. Elige **VEL CORE**.
