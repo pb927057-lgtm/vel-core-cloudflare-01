@@ -258,9 +258,28 @@ export async function processVerifiedPaymentAtomic(
       const revertReason = isExplicitReversalStatus ? paymentStatus : 'partially_refunded';
 
       if (alreadyProcessed) {
+        const trackedUid = String(alreadyProcessed.uid || '').trim();
         const trackedPrefId = alreadyProcessed.preferenceId
           ? String(alreadyProcessed.preferenceId).trim()
           : null;
+
+        // Una notificación de reversión solo puede modificar la cuenta y la
+        // preferencia a las que quedó ligado originalmente este paymentId.
+        // No confiar únicamente en el external_reference del webhook actual.
+        if (
+          trackedUid !== externalRef ||
+          (candidatePreferenceId && trackedPrefId && candidatePreferenceId !== trackedPrefId)
+        ) {
+          return {
+            ok: false,
+            grantedDays: 0,
+            uid: trackedUid || undefined,
+            paymentId,
+            paymentStatus,
+            preferenceId: trackedPrefId,
+            reason: 'La reversión no coincide con la cuenta o la preferencia del pago registrado. No se modificó ninguna suscripción.'
+          };
+        }
 
         if (alreadyProcessed.reverted || alreadyProcessed.status === 'reverted') {
           return {
