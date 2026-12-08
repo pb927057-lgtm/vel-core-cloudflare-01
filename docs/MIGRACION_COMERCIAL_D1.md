@@ -2,35 +2,59 @@
 
 ## Estado de este cambio
 
-Esta rama incorpora únicamente el esquema SQL inicial de la futura base comercial D1.
+Esta rama contiene únicamente el esquema SQL y su documentación. No se ha creado una base D1, no se ha agregado un binding a `wrangler.jsonc`, no se han ejecutado migraciones remotas y no se ha cambiado producción.
 
-- No se ha agregado un binding D1 a `wrangler.jsonc`.
-- No se ha creado ni modificado una base en el panel de Cloudflare.
-- No se han ejecutado migraciones en producción.
-- No se ha modificado Firebase Authentication ni Firestore.
-- No se ha cambiado el flujo existente de Mercado Pago.
-- No se han copiado, transformado ni eliminado datos.
+Firebase Authentication conserva la identidad de las cuentas. Mercado Pago continúa procesando los cobros. La migración afecta únicamente al almacenamiento comercial que hoy reside en Firestore.
 
-## Contenido del esquema
+## Inventario Firestore y destino D1
 
-La migración `migrations/0001_commercial_core.sql` prepara tablas para:
+| Firestore actual | Destino D1 | Observaciones |
+|---|---|---|
+| `suscriptores/{uid}` | `vel_subscribers` | Conserva UID, estado, vencimiento, precio contratado, modalidad y referencias de Mercado Pago. |
+| `preferencias_pago/{preferenceId}` | `payment_preferences` | Solo Checkout Pro manual de 30 días. El tipo actual de VEL define estas preferencias como `manual_30d`. |
+| `pagos_procesados/{paymentId}` | `processed_payments` | Clave primaria por ID de pago para idempotencia, reversión y recálculo de vigencia. |
+| `configuracion_comercial/precios` | `commercial_pricing` | Una fila vigente (singleton). |
+| `configuracion_comercial/precios/historial/{id}` | `commercial_pricing_history` | Historial de tarifas, incluyendo fecha, administrador y motivo. |
+| `suscriptores/{uid}/historial_contratos/{version}` | `contract_acceptances` | Clave compuesta UID + versión. Debe conservar URL, aceptación afirmativa y fecha. |
+| `webhook_events/{eventId}` | `payment_webhook_events` | Eventos del circuito histórico Preapproval; no confundir con pagos Checkout Pro. |
 
-- cuentas/suscripciones comerciales (`vel_subscribers`);
-- preferencias de pago (`payment_preferences`);
-- pagos procesados y control de duplicados (`processed_payments`);
-- tarifa vigente e historial (`commercial_pricing`, `commercial_pricing_history`);
-- aceptación de términos por versión (`contract_acceptances`);
-- eventos recibidos del webhook (`payment_webhook_events`).
+No migrar correos electrónicos heredados de los documentos comerciales. La autenticación y el correo de acceso continúan bajo Firebase Auth. No importar datos de dispositivos, enlaces o autorizaciones a estas tablas comerciales.
 
-Los identificadores de usuario conservan el UID de Firebase Authentication para que la transición no cambie la identidad de las cuentas. Los registros financieros no usan borrado en cascada.
+## Dos circuitos que deben seguir separados
 
-## Próximas etapas obligatorias
+1. **Checkout Pro manual de 30 días:** crea preferencias VEL verificables, registra pagos por ID, acredita 30 días, marca la preferencia como pagada y admite reembolsos/reversiones con recálculo de vencimiento.
+2. **Preapproval histórico:** procesa eventos de autorización, pausa, cancelación y pagos recurrentes; actualiza estado, fechas de pago, vencimiento y período de gracia. No debe tratar sus pagos como preferencias Checkout Pro.
 
-1. Revisar el esquema contra todos los lectores y escritores actuales de Firestore, incluidos cancelaciones, reembolsos, renovaciones históricas Preapproval y administración de tarifas.
-2. Crear una D1 de desarrollo separada, nunca producción, y aplicar allí la migración.
-3. Implementar un adaptador D1 con operaciones transaccionales/atómicas y pruebas de idempotencia del webhook.
-4. Ejecutar pruebas de contrato, pago aprobado, duplicado, reembolso, renovación y fallo temporal.
-5. Diseñar y validar una exportación/importación de Firestore con conteos y conciliación UID/pago/vencimiento.
-6. Solo después de aprobar las pruebas, preparar un despliegue gradual con lectura/escritura controlada y plan de reversión.
+El esquema reserva `modalidad_comercial` en el suscriptor para `manual_30d` o `preapproval`. La tabla `payment_preferences` admite únicamente `manual_30d`, de acuerdo con el tipo `PreferenciaPagoRecord` actual.
 
-No cambiar la fuente de autoridad comercial a D1 hasta completar las etapas anteriores y reconciliar los datos existentes.
+## Reglas de integridad para el adaptador
+
+- Mantener Firebase UID como clave primaria de suscriptor.
+- Usar transacciones D1 para registrar pago, actualizar suscriptor y cerrar preferencia como una sola operación.
+- La clave `payment_id` debe impedir acreditar dos veces el mismo pago.
+- Las reversiones deben verificar que el pago corresponde al UID y preferencia originales; recalcular la vigencia usando el historial de pagos válidos.
+- Registrar cada evento histórico Preapproval de forma idempotente por `event_id`.
+- Las modificaciones de tarifa y su fila de historial deben ser atómicas.
+- La aceptación contractual se conserva por versión; no sobrescribir aceptaciones de versiones anteriores.
+- No borrar registros financieros por baja de cuenta ni usar cascadas que eliminen historial.
+- Fechas se normalizan a ISO 8601 UTC en D1; el importador debe convertir correctamente los Timestamp de Firestore.
+- No persistir email ni otros datos personales innecesarios en las tablas comerciales.
+
+## Etapas obligatorias
+
+1. **Inventario y ajuste del esquema:** comparar cada lector/escritor Firestore con columnas y restricciones SQL. Esta etapa sigue en revisión.
+2. Crear una D1 de desarrollo separada y aplicar allí la migración; no usar producción.
+3. Implementar adaptador D1 y pruebas de transacciones, idempotencia, duplicados, reembolsos parciales/totales, renovación manual, Preapproval, cancelación y tarifa.
+4. Exportar Firestore e importar a D1 en desarrollo; comparar conteos y conciliar UID, pagos, preferencias, contratos y vencimientos.
+5. Ejecutar pruebas de lectura/escritura en paralelo sin cambiar aún la autoridad comercial.
+6. Preparar despliegue gradual y reversión. Firestore se conserva hasta que la conciliación y las pruebas estén aprobadas.
+
+## Fuera de alcance de este PR
+
+- No crear D1 ni binding en Cloudflare.
+- No ejecutar `wrangler d1 migrations apply` remoto.
+- No modificar secretos, variables, Firebase Auth, Firestore rules ni credenciales de Mercado Pago.
+- No cambiar webhooks ni endpoints en producción.
+- No eliminar ni archivar Firestore.
+
+Este PR prepara la estructura; no constituye todavía la migración de datos ni el cambio de autoridad comercial.
