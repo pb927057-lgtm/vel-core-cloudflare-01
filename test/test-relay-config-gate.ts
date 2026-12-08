@@ -1,5 +1,4 @@
 import {
-  OFFICIAL_PRODUCTION_RELAY_WSS_URL,
   resolveRelayConfigResponse
 } from '../src/services/relayClient';
 import type { RelayServerConfigResponse } from '../src/contracts/velContracts';
@@ -18,9 +17,10 @@ function assert(condition: boolean, label: string): void {
 }
 
 const fallback: RelayServerConfigResponse = {
-  configured: true,
-  wssUrl: OFFICIAL_PRODUCTION_RELAY_WSS_URL,
-  source: 'production_default'
+  configured: false,
+  wssUrl: null,
+  source: 'none',
+  message: 'Relay no verificado; conexión bloqueada.'
 };
 
 const disabled: RelayServerConfigResponse = {
@@ -53,7 +53,7 @@ const missingUrl = resolveRelayConfigResponse({
   wssUrl: null,
   source: 'cloudflare_durable_object'
 }, fallback, false);
-assert(missingUrl.wssUrl === fallback.wssUrl, 'Una respuesta habilitada sin URL válida utiliza el fallback seguro disponible');
+assert(missingUrl.configured === false && missingUrl.wssUrl === null, 'Una respuesta habilitada sin URL válida permanece bloqueada por defecto');
 
 console.log(`\nRelay configuration gate tests: ${passed} passed, ${failed} failed.`);
 if (failed > 0) process.exitCode = 1;
