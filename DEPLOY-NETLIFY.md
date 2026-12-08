@@ -1,3 +1,9 @@
+> **DOCUMENTO HISTÓRICO — NO USAR PARA DESPLEGAR LA VERSIÓN ACTUAL.**
+>
+> VEL 0.1 ya no utiliza Netlify ni el relay de Render como arquitectura activa. La publicación vigente es Cloudflare Worker `vel-core-cloudflare-01` con Durable Objects para señalización y WebRTC DataChannel para transferencia directa. Consulta [la guía vigente de Cloudflare](./SERVICIOS_EXTERNOS/CLOUDFLARE_WORKERS.md) y [la guía de despliegue actual](./DESPLIEGUE/GUIA_DE_DESPLIEGUE_VEL.md).
+>
+> Las instrucciones siguientes se conservan solo como registro de una etapa anterior. No configures URLs WSS de Render, variables heredadas ni publiques código actual en Netlify.
+
 # VEL 0.1 — Despliegue Completo en Netlify (Frontend `dist/` + `netlify/functions/`)
 
 Este procedimiento publica **VEL 0.1 completa** (PWA + las 14 funciones serverless `/api/*`) sobre **tu sitio actual de Netlify**, **sin crear un sitio nuevo**, **sin cambiar la URL pública** y **sin necesidad de usar GitHub**.
