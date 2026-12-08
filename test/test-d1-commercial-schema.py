@@ -34,6 +34,8 @@ class CommercialSchemaTests(unittest.TestCase):
         )}
         self.assertIn("idx_vel_subscribers_mp_preapproval", indexes)
         self.assertIn("idx_processed_payments_uid", indexes)
+        self.assertIn("idx_processed_payments_preference", indexes)
+        self.assertIn("idx_commercial_pricing_history_updated_at", indexes)
         self.assertIn("idx_payment_webhook_events_resource", indexes)
 
     def test_manual_checkout_and_historical_preapproval_are_distinct(self):
@@ -47,6 +49,11 @@ class CommercialSchemaTests(unittest.TestCase):
           (uid,status,modalidad_comercial,mp_preapproval_id)
           VALUES ('legacy-uid','activo','preapproval','preapproval-123')
         """)
+        version = self.db.execute(
+            "SELECT version FROM vel_subscribers WHERE uid='firebase-uid'"
+        ).fetchone()[0]
+        self.assertEqual(version, 0)
+
         self.db.execute("""
           INSERT INTO payment_preferences
           (preference_id,uid,amount,currency_id,is_historical_price,
@@ -92,6 +99,12 @@ class CommercialSchemaTests(unittest.TestCase):
             ("mp-payment-1",)
         ).fetchone()
         self.assertEqual(row, ("reverted", 1, 0))
+
+        # La reversión no libera la preferencia para acreditar un segundo pago.
+        second_payment = list(values)
+        second_payment[0] = "mp-payment-2"
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(sql, tuple(second_payment))
 
     def test_contract_versions_and_webhook_event_ids_are_preserved(self):
         self.db.execute("""
