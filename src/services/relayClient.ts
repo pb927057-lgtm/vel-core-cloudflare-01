@@ -11,7 +11,8 @@ import {
 import {
   decryptAesGcmJson,
   deriveSharedAesGcmKey,
-  encryptAesGcmJson
+  encryptAesGcmJson,
+  signTechnicalChallenge
 } from '../crypto/deviceCrypto';
 import { velDb, VelStorageAdapter } from '../db/db';
 import { getFreshDeviceAuthToken } from './firebase';
@@ -908,14 +909,29 @@ export class VelRelayClient implements RelayClientContract {
         return;
       }
 
+      if (!challenge) {
+        throw new Error('El servidor no proporcionó un desafío de autenticación válido.');
+      }
+      const timestamp = Date.now();
+      const canonical = `VEL-RELAY-AUTH-v1|${challenge}|${local.deviceId}|${timestamp}`;
+      const signatureBase64 = await signTechnicalChallenge(local.privateSigningKey, canonical);
+      if (
+        this.ws !== targetSocket ||
+        targetSocket.readyState !== 1 ||
+        attemptId !== this.authAttemptSeq
+      ) {
+        return;
+      }
+
       const sent = this.sendRaw({
         type: 'AUTH',
         deviceId: local.deviceId,
         role: local.role,
         pairedCoreId: local.role === 'TERMINAL' ? local.pairedPeerDeviceId : null,
         firebaseIdToken,
-        challenge: challenge || undefined,
-        timestamp: Date.now()
+        challenge,
+        signatureBase64,
+        timestamp
       });
 
       if (!sent) {
