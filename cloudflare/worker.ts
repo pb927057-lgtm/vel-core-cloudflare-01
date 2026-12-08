@@ -77,8 +77,9 @@ export default {
     const normalizedPath = normalizeApiPath(url.pathname);
 
     if (normalizedPath === '/api/relay') {
-      // Safe rollout gate: the Durable relay remains disabled until pairing,
-      // revocation fan-out and multi-DO routing are fully implemented and tested.
+      // Safe rollout gate: keep the Durable relay disabled until an operator
+      // explicitly enables it after confirming the Cloudflare deployment and completing
+      // the controlled two-device runtime checks in cloudflare/relay/DEPLOY_AND_TEST.md.
       if (env.VEL_DURABLE_RELAY_ENABLED !== 'true') {
         return jsonResponse(503, {
           success: false,

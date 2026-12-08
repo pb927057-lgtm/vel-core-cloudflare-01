@@ -11,7 +11,7 @@ import {
 } from '../src/contracts/velContracts';
 import { toExactArrayBuffer } from '../src/crypto/fileHash';
 import { VelUnifiedStorageAdapter } from '../src/db/db';
-import { VEL_CHUNK_SIZE_BYTES, VelLocalStore } from '../src/db/velLocalStore';
+import { MAX_VEL_FILE_BYTES, VEL_CHUNK_SIZE_BYTES, VelLocalStore } from '../src/db/velLocalStore';
 import { bindCommercialAccountToDevice, setupNewDeviceIdentity } from '../src/services/deviceIdentityService';
 import { VelRelayClient } from '../src/services/relayClient';
 import { VelTransferManager } from '../src/services/transferManager';
@@ -539,6 +539,58 @@ async function runTests() {
         movStorage.incomingChunks.size === 0 &&
         movManager.getSnapshot().items.length === 0,
       'Aunque el Relay enrute una nota y fragmentos hacia MÓVIL, no se guardan en IndexedDB ni RAM como contenido recibido'
+    );
+
+    console.log('\n--- 2B. Rechazo de metadatos y fragmentos de archivo inválidos ---');
+    const maliciousSenderId = (await movStorage.getIdentity())!.deviceId;
+    const oversizedItemId = 'CORE-REJECT-OVERSIZED';
+    await (coreManager as any).processCoreIncomingPayload(maliciousSenderId, {
+      kind: 'file_start',
+      itemId: oversizedItemId,
+      fileKind: 'file',
+      title: 'archivo-excesivo.bin',
+      mimeType: 'application/octet-stream',
+      sizeBytes: MAX_VEL_FILE_BYTES + 1,
+      totalChunks: Math.ceil((MAX_VEL_FILE_BYTES + 1) / VEL_CHUNK_SIZE_BYTES),
+      sha256Hex: 'a'.repeat(64),
+      createdAt: Date.now()
+    });
+    assert(
+      coreManager.getSnapshot().incomingProgress.every((item) => item.itemId !== oversizedItemId) &&
+        coreStorage.incomingChunks.size === 0,
+      'CORE rechaza el inicio de archivos que superan el límite permitido sin reservar fragmentos'
+    );
+
+    const malformedItemId = 'CORE-REJECT-BAD-CHUNK';
+    await (coreManager as any).processCoreIncomingPayload(maliciousSenderId, {
+      kind: 'file_start',
+      itemId: malformedItemId,
+      fileKind: 'file',
+      title: 'fragmento-inválido.bin',
+      mimeType: 'application/octet-stream',
+      sizeBytes: 5,
+      totalChunks: 1,
+      sha256Hex: 'b'.repeat(64),
+      createdAt: Date.now()
+    });
+    await (coreManager as any).processCoreIncomingPayload(maliciousSenderId, {
+      kind: 'file_chunk',
+      itemId: malformedItemId,
+      chunkIndex: 0,
+      totalChunks: 1,
+      dataBase64: Buffer.from('four').toString('base64')
+    });
+    await (coreManager as any).processCoreIncomingPayload(maliciousSenderId, {
+      kind: 'file_end',
+      itemId: malformedItemId,
+      totalChunks: 1,
+      sizeBytes: 5,
+      sha256Hex: 'b'.repeat(64)
+    });
+    assert(
+      (await coreLocalStore.getItem(malformedItemId)) === null &&
+        coreStorage.incomingChunks.size === 0,
+      'CORE rechaza fragmentos cuyo tamaño no coincide y no guarda un archivo incompleto'
     );
 
     console.log('\n--- 3. Envío de nota: custodia final exclusiva en CORE ---');
