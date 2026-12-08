@@ -493,26 +493,22 @@ async function main() {
     assert.equal(unconf.status, 200);
     assert.equal((await unconf.json()).configured, false);
 
+    const disabledLegacy = await handleRelayConfig({
+      request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
+      env: { VEL_RELAY_WSS_URL: 'wss://server-vel.onrender.com' }
+    });
+    assert.equal(disabledLegacy.status, 200);
+    assert.equal((await disabledLegacy.json()).configured, false);
+
     const conf = await handleRelayConfig({
       request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
-      env: { VEL_RELAY_WSS_URL: 'wss://server-vel.onrender.com/' }
+      env: { VEL_DURABLE_RELAY_ENABLED: 'true' }
     });
     const confBody = await conf.json();
     assert.equal(conf.status, 200);
     assert.equal(confBody.configured, true);
-    assert.equal(confBody.wssUrl, 'wss://server-vel.onrender.com');
-
-    const insecure = await handleRelayConfig({
-      request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
-      env: { VEL_RELAY_WSS_URL: 'ws://server-vel.onrender.com' }
-    });
-    assert.equal((await insecure.json()).configured, false);
-
-    const malformed = await handleRelayConfig({
-      request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
-      env: { VEL_RELAY_WSS_URL: 'wss://user:pass@server-vel.onrender.com' }
-    });
-    assert.equal((await malformed.json()).configured, false);
+    assert.equal(confBody.wssUrl, 'wss://proyecto-vel.pages.dev/api/relay');
+    assert.equal(confBody.source, 'cloudflare_durable_object');
 
     const badMethod = await handleRelayConfig({
       request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'POST' }),
