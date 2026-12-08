@@ -410,12 +410,32 @@ export class VelRelayClient implements RelayClientContract {
     };
     pc.ondatachannel = (event) => this.attachPeerDataChannel(event.channel);
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        if (this.peerConnection === pc) {
+      if (pc.connectionState === 'failed' && this.peerConnection === pc) {
+        const current = this.currentIdentity;
+        if (
+          current?.pairedPeerDeviceId &&
+          current.deviceId < current.pairedPeerDeviceId &&
+          this.ws?.readyState === 1
+        ) {
+          void (async () => {
+            try {
+              pc.restartIce();
+              const restartOffer = await pc.createOffer({ iceRestart: true });
+              await pc.setLocalDescription(restartOffer);
+              this.sendPeerSignal({ kind: 'offer', description: pc.localDescription });
+            } catch {
+              this.lastError = 'Falló la reconexión directa. Vuelve a conectar ambos teléfonos.';
+              this.emit();
+            }
+          })();
+        } else {
           this.peerDataChannel = null;
           this.lastError = 'No se pudo establecer el canal directo. Comprueba la conexión de ambos teléfonos.';
           this.emit();
         }
+      }
+      if (pc.connectionState === 'closed' && this.peerConnection === pc) {
+        this.peerDataChannel = null;
       }
     };
     if (createOffer) {
@@ -1534,6 +1554,7 @@ export class VelRelayClient implements RelayClientContract {
   }
 
   private async onRevokedNotice(msg: Record<string, any>) {
+    this.closePeerConnection();
     const message = String(msg.message || 'Este móvil fue desvinculado desde VEL CORE.');
     this.lastRevocationMessage = message;
     this.peerOnline = false;
@@ -1771,6 +1792,7 @@ export class VelRelayClient implements RelayClientContract {
   }
 
   private async onPairingConfirmed(msg: Record<string, any>) {
+    this.closePeerConnection();
     const link = msg.link as
       | {
           linkId: string;
