@@ -65,7 +65,6 @@ import {
   getVelConnectionDisplayStatus,
   resolveRelayConfigResponse,
   isCurrentBrowserDevOrPreviewEnv,
-  isProductionRelayUrl,
   OFFICIAL_CLOUDFLARE_APP_URL,
   PREVIEW_RELAY_DISABLED_NOTICE,
   RelayClientSnapshot,
