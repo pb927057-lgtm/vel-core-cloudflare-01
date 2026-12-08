@@ -63,10 +63,9 @@ import {
 } from './services/firebase';
 import {
   getVelConnectionDisplayStatus,
+  resolveRelayConfigResponse,
   isCurrentBrowserDevOrPreviewEnv,
-  isProductionRelayUrl,
   OFFICIAL_CLOUDFLARE_APP_URL,
-  OFFICIAL_PRODUCTION_RELAY_WSS_URL,
   PREVIEW_RELAY_DISABLED_NOTICE,
   RelayClientSnapshot,
   VelRelayClient
@@ -89,33 +88,14 @@ import { VelLogo } from './components/VelLogo';
 
 export type SimpleStep = 'INSTALL_STEP' | 'CHOOSE_ROLE' | 'PAIRING_STEP' | 'HOME';
 
-const PRODUCTION_RELAY_WSS_URL = OFFICIAL_PRODUCTION_RELAY_WSS_URL;
-
 function getCompiledOrDefaultRelayConfig(): RelayServerConfigResponse {
-  const viteConfigured = String((import.meta as any).env?.VITE_VEL_RELAY_WSS_URL || '').trim();
-  const hasViteUrl = /^wss?:\/\/.+/i.test(viteConfigured);
-  const candidateUrl = hasViteUrl ? viteConfigured.replace(/\/+$/, '') : PRODUCTION_RELAY_WSS_URL;
-
-  if (isCurrentBrowserDevOrPreviewEnv() && isProductionRelayUrl(candidateUrl)) {
-    return {
-      configured: false,
-      wssUrl: null,
-      source: 'none',
-      message: PREVIEW_RELAY_DISABLED_NOTICE
-    };
-  }
-
-  if (hasViteUrl) {
-    return {
-      configured: true,
-      wssUrl: candidateUrl,
-      source: 'vite_env'
-    };
-  }
   return {
-    configured: true,
-    wssUrl: PRODUCTION_RELAY_WSS_URL,
-    source: 'production_default'
+    configured: false,
+    wssUrl: null,
+    source: 'none',
+    message: isCurrentBrowserDevOrPreviewEnv()
+      ? PREVIEW_RELAY_DISABLED_NOTICE
+      : 'Esperando confirmación de la configuración del relay de Cloudflare.'
   };
 }
 
@@ -225,24 +205,10 @@ export function App() {
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       if (res.ok && ct.includes('application/json')) {
         const data = (await res.json()) as RelayServerConfigResponse;
-        if (data.configured && data.wssUrl) {
-          const cleanWssUrl = data.wssUrl.replace(/\/+$/, '');
-          if (isCurrentBrowserDevOrPreviewEnv() && isProductionRelayUrl(cleanWssUrl)) {
-            setRelayConfig({
-              configured: false,
-              wssUrl: null,
-              source: 'none',
-              message: PREVIEW_RELAY_DISABLED_NOTICE
-            });
-            return;
-          }
-          setRelayConfig({
-            configured: true,
-            wssUrl: cleanWssUrl,
-            source: data.source || 'env'
-          });
-          return;
-        }
+        setRelayConfig(
+          resolveRelayConfigResponse(data, fallback, isCurrentBrowserDevOrPreviewEnv())
+        );
+        return;
       }
       setRelayConfig(fallback);
     } catch {
