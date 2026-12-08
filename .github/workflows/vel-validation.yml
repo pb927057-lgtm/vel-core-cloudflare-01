@@ -40,6 +40,8 @@ jobs:
         run: npm run lint
       - name: Worker environment binding pass-through tests
         run: npx tsx test/test-worker-env-binding.ts
+      - name: Validate D1 commercial schema
+        run: python3 test/test-d1-commercial-schema.py
       - name: PWA manifest and service worker validation
         run: |
           node --check public/sw.js
