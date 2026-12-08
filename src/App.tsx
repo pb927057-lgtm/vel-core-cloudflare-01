@@ -198,21 +198,26 @@ export function App() {
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadRelayConfiguration = useCallback(async () => {
+  const loadRelayConfiguration = useCallback(async (): Promise<RelayServerConfigResponse> => {
     const fallback = getCompiledOrDefaultRelayConfig();
     try {
       const res = await fetch('/api/relay-config', { cache: 'no-store' });
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       if (res.ok && ct.includes('application/json')) {
         const data = (await res.json()) as RelayServerConfigResponse;
-        setRelayConfig(
-          resolveRelayConfigResponse(data, fallback, isCurrentBrowserDevOrPreviewEnv())
+        const resolved = resolveRelayConfigResponse(
+          data,
+          fallback,
+          isCurrentBrowserDevOrPreviewEnv()
         );
-        return;
+        setRelayConfig(resolved);
+        return resolved;
       }
       setRelayConfig(fallback);
+      return fallback;
     } catch {
       setRelayConfig(fallback);
+      return fallback;
     }
   }, []);
 
@@ -512,17 +517,17 @@ export function App() {
       // La configuración puede haber estado temporalmente inaccesible al abrir VEL.
       // Consultarla de nuevo al recuperar Internet o volver a la aplicación permite
       // que el efecto de conexión arranque sin exigir que el usuario reinicie la PWA.
-      await loadRelayConfiguration();
+      const recoveredRelayConfig = await loadRelayConfiguration();
       if (!identity) return;
       if (
         identity.registrationStatus !== 'pending_local' &&
         identity.registrationStatus !== 'revoked' &&
-        relayConfig.configured &&
-        relayConfig.wssUrl
+        recoveredRelayConfig.configured &&
+        recoveredRelayConfig.wssUrl
       ) {
         relayClientRef.current?.notifyNetworkOnline();
         if (relayClientRef.current?.getState() === 'DISCONNECTED') {
-          relayClientRef.current?.connect(relayConfig.wssUrl, getFreshDeviceAuthToken);
+          relayClientRef.current?.connect(recoveredRelayConfig.wssUrl, getFreshDeviceAuthToken);
         }
       }
       try {
