@@ -359,6 +359,25 @@ async function runTests() {
   });
   assert(legacyPathReject, 'Ruta heredada sin autenticación /ws/{deviceId} es rechazada (4001)');
 
+  const missingSignatureReject = await new Promise<boolean>((resolve) => {
+    const s = new WebSocket(wssUrl);
+    s.on('message', (raw) => {
+      const m = JSON.parse(raw.toString());
+      if (m.type === 'AUTH_CHALLENGE') {
+        s.send(JSON.stringify({
+          type: 'AUTH',
+          deviceId: coreLocal.deviceId,
+          role: 'CORE',
+          firebaseIdToken: `valid-token-${coreUid}`,
+          challenge: m.challenge,
+          timestamp: Date.now()
+        }));
+      }
+    });
+    s.on('close', (code) => resolve(code === 4001));
+  });
+  assert(missingSignatureReject, 'Rechaza autenticación sin firma ECDSA del dispositivo (4001)');
+
   const spoofUidReject = await new Promise<boolean>((resolve) => {
     const s = new WebSocket(wssUrl);
     s.on('message', (raw) => {
@@ -412,7 +431,7 @@ async function runTests() {
     });
     s.on('close', (code) => resolve(code === 4001));
   });
-  assert(badSigReject, 'Si un cliente envía firma ECDSA opcional alterada, también se rechaza (4001)');
+  assert(badSigReject, 'Rechaza una firma ECDSA alterada aunque incluya el desafío correcto (4001)');
 
   console.log('\n--- 2. Conexión directa y emparejamiento 1-paso (código de 6 dígitos) ---');
   const coreClient = new VelRelayClient({
