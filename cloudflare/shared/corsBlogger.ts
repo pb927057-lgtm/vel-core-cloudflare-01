@@ -28,8 +28,8 @@ export function getAllowedBloggerOrigins(
 ): string[] {
   const extra = env.BLOGGER_ORIGIN
     ? env.BLOGGER_ORIGIN.split(',')
-        .map((o) => normalizeStrictOrigin(o))
-        .filter((o): o is string => Boolean(o))
+        .map((o: string) => normalizeStrictOrigin(o))
+        .filter((o: string | null): o is string => Boolean(o))
     : [];
 
   const samePortalOrigins: string[] = [OFFICIAL_CLOUDFLARE_ORIGIN];
