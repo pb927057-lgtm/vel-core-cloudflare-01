@@ -14,6 +14,7 @@ import { onRequest as relayConfigOnRequest } from '../functions/api/relay-config
 import { onRequest as revokeDeviceOnRequest } from '../functions/api/revoke-device';
 import { onRequest as verifyDeviceTokenOnRequest } from '../functions/api/verify-device-token';
 import { jsonResponse } from './shared/http';
+export { VelRelayDurableObject } from './relay/VelRelayDurableObject';
 import type { CloudflareEnv, CloudflarePagesContext } from './shared/types';
 
 export interface WorkerAssetsBinding {
@@ -22,6 +23,10 @@ export interface WorkerAssetsBinding {
 
 export interface VelWorkerEnv {
   ASSETS?: WorkerAssetsBinding;
+  VEL_RELAY?: {
+    idFromName(name: string): unknown;
+    get(id: unknown): { fetch(request: Request): Promise<Response> };
+  };
   [key: string]: unknown;
 }
 
@@ -70,6 +75,23 @@ export default {
   async fetch(request: Request, env: VelWorkerEnv = {}): Promise<Response> {
     const url = new URL(request.url);
     const normalizedPath = normalizeApiPath(url.pathname);
+
+    if (normalizedPath === '/api/relay') {
+      if (!env.VEL_RELAY) {
+        return jsonResponse(503, {
+          success: false,
+          error: 'Durable Object VEL_RELAY no está configurado.',
+          code: 'DURABLE_RELAY_NOT_CONFIGURED'
+        }, { 'Cache-Control': 'no-store' });
+      }
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+        return jsonResponse(426, { success: false, error: 'Se requiere conexión WebSocket.' }, {
+          Upgrade: 'websocket', 'Cache-Control': 'no-store'
+        });
+      }
+      const id = env.VEL_RELAY.idFromName('vel-relay-global-v1');
+      return env.VEL_RELAY.get(id).fetch(request);
+    }
 
     if (normalizedPath === '/share-target') {
       if (request.method === 'POST') {
