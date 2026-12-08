@@ -14,9 +14,19 @@ import {
 } from '../shared/subscriptionAccess';
 import type { CloudflareEnv, DeviceRecord, DeviceLinkRecord } from '../shared/types';
 
+interface DurableSocket extends WebSocket {
+  serializeAttachment(attachment: unknown): void;
+  deserializeAttachment(): unknown;
+}
+
+interface WebSocketPairLike {
+  0: WebSocket;
+  1: DurableSocket;
+}
+
 interface HibernatingWebSocket {
-  acceptWebSocket(socket: WebSocket): void;
-  getWebSockets(tag?: string): WebSocket[];
+  acceptWebSocket(socket: DurableSocket): void;
+  getWebSockets(tag?: string): DurableSocket[];
 }
 
 interface RelayDurableObjectEnv extends Record<string, unknown> {
@@ -117,7 +127,8 @@ export class VelRelayDurableObject {
       }
     }
 
-    const pair = new WebSocketPair();
+    const PairConstructor = (globalThis as unknown as { WebSocketPair: new () => WebSocketPairLike }).WebSocketPair;
+    const pair = new PairConstructor();
     const client = pair[0];
     const server = pair[1];
     const challengeBytes = crypto.getRandomValues(new Uint8Array(32));
@@ -144,7 +155,7 @@ export class VelRelayDurableObject {
     } as ResponseInit & { webSocket: WebSocket });
   }
 
-  async webSocketMessage(socket: WebSocket, rawMessage: string | ArrayBuffer): Promise<void> {
+  async webSocketMessage(socket: DurableSocket, rawMessage: string | ArrayBuffer): Promise<void> {
     if (byteLength(rawMessage) > MAX_MESSAGE_BYTES) {
       sendJson(socket, { type: 'ERROR', error: 'MESSAGE_TOO_LARGE' });
       socket.close(1009, 'Message too large');
@@ -285,7 +296,7 @@ export class VelRelayDurableObject {
       const canonical = `${RELAY_AUTH_DOMAIN}|${challenge}|${deviceId}|${timestamp}`;
       const publicKey = await crypto.subtle.importKey(
         'spki',
-        decodeBase64(device.signingPublicKeySpkiBase64),
+        decodeBase64(device.signingPublicKeySpkiBase64).slice().buffer as ArrayBuffer,
         { name: 'ECDSA', namedCurve: 'P-256' },
         false,
         ['verify']
@@ -293,8 +304,8 @@ export class VelRelayDurableObject {
       const signatureValid = await crypto.subtle.verify(
         { name: 'ECDSA', hash: 'SHA-256' },
         publicKey,
-        decodeBase64(signatureBase64),
-        utf8(canonical)
+        decodeBase64(signatureBase64).slice().buffer as ArrayBuffer,
+        utf8(canonical).slice().buffer as ArrayBuffer
       );
       if (!signatureValid) {
         sendJson(socket, { type: 'AUTH_ERROR', error: 'INVALID_SIGNATURE' });
@@ -401,7 +412,7 @@ export class VelRelayDurableObject {
     }
   }
 
-  private findDeviceSocket(deviceId: string, exclude?: WebSocket): WebSocket | null {
+  private findDeviceSocket(deviceId: string, exclude?: DurableSocket): DurableSocket | null {
     for (const socket of this.state.getWebSockets()) {
       if (socket === exclude) continue;
       const attachment = socket.deserializeAttachment() as SocketAttachment | null;
@@ -414,7 +425,7 @@ export class VelRelayDurableObject {
   }
 
   private async routeEncryptedData(
-    senderSocket: WebSocket,
+    senderSocket: DurableSocket,
     sender: SocketAttachment,
     message: Record<string, any>
   ): Promise<void> {
@@ -464,14 +475,14 @@ export class VelRelayDurableObject {
     sendJson(senderSocket, { type: 'MESSAGE_ROUTED', operationId, recipientId, timestamp: Date.now() });
   }
 
-  async webSocketClose(socket: WebSocket): Promise<void> {
+  async webSocketClose(socket: DurableSocket): Promise<void> {
     const attachment = socket.deserializeAttachment() as SocketAttachment | null;
     if (!attachment?.deviceId) return;
     const peer = attachment.peerDeviceId ? this.findDeviceSocket(attachment.peerDeviceId, socket) : null;
     if (peer) sendJson(peer, { type: 'PEER_STATUS', peerDeviceId: attachment.deviceId, online: false, timestamp: Date.now() });
   }
 
-  async webSocketError(socket: WebSocket): Promise<void> {
+  async webSocketError(socket: DurableSocket): Promise<void> {
     await this.webSocketClose(socket);
   }
 }
