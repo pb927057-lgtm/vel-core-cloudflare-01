@@ -178,7 +178,31 @@ export interface WebhookEventRecord {
   externalReference?: string | null;
 }
 
-export type CloudflareEnv = Record<string, string | undefined>;
+/**
+ * Minimal Cloudflare D1 binding surface used by VEL.
+ * Structural typing avoids requiring generated platform types in the app.
+ */
+export interface D1PreparedStatementBinding {
+  bind(...values: unknown[]): D1PreparedStatementBinding;
+  first<T = unknown>(columnName?: string): Promise<T | null>;
+  all<T = unknown>(): Promise<{ results: T[]; success: boolean; meta?: unknown }>;
+  run<T = unknown>(): Promise<{ results?: T[]; success: boolean; meta?: unknown }>;
+}
+
+export interface D1DatabaseBinding {
+  prepare(query: string): D1PreparedStatementBinding;
+  batch<T = unknown>(statements: D1PreparedStatementBinding[]): Promise<T[]>;
+  exec(query: string): Promise<unknown>;
+}
+
+/**
+ * Worker runtime environment: service bindings are objects, not strings.
+ * Keep the original binding values intact when passing env to API handlers.
+ */
+export interface CloudflareEnv {
+  [key: string]: any;
+  VEL_DB?: D1DatabaseBinding;
+}
 
 export interface CloudflarePagesContext {
   request: Request;
