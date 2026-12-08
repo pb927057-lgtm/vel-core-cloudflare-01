@@ -42,10 +42,7 @@ interface SocketAttachment {
   role?: 'CORE' | 'TERMINAL';
   peerDeviceId?: string | null;
   linkId?: string | null;
-  firebaseIdToken?: string;
   subscriptionStatus?: Record<string, unknown> | null;
-  device?: DeviceRecord;
-  link?: DeviceLinkRecord | null;
 }
 
 const AUTH_CHALLENGE_TTL_MS = 30_000;
@@ -384,9 +381,7 @@ export class VelRelayDurableObject {
         role,
         peerDeviceId,
         linkId: link?.linkId || null,
-        subscriptionStatus,
-        device,
-        link
+        subscriptionStatus
       };
       socket.serializeAttachment(authenticated);
 
