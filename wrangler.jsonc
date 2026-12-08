@@ -17,8 +17,21 @@
       "head_sampling_rate": 1
     }
   },
-  // Branch previews stay isolated; configure any required preview secrets in Cloudflare,
-  // never in this version-controlled file.
-  // Preview builds use the dependency lockfile validated by CI, including security overrides.
-  "previews": {}
+  "previews": {},
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "VEL_RELAY",
+        "class_name": "VelRelayDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-vel-relay-sqlite",
+      "new_sqlite_classes": [
+        "VelRelayDurableObject"
+      ]
+    }
+  ]
 }
