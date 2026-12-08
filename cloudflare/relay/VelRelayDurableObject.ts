@@ -756,35 +756,68 @@ export class VelRelayDurableObject {
           this.findDeviceSocket(offer.coreDeviceId) === coreSocket &&
           this.findDeviceSocket(sender.deviceId || '') === socket
       );
-      const stillConnected = this.findDeviceSocket(offer.coreDeviceId) === coreSocket && this.findDeviceSocket(sender.deviceId) === socket;
-      if (!outcome.ok || !outcome.link || !outcome.authorization || !stillConnected) {
+      if (!outcome.ok || !outcome.link || !outcome.authorization) {
         await this.deletePairingOffer(code);
         sendJson(socket, {
           type: 'PAIRING_ERROR',
           code,
           linkId: offer.linkId,
-          error: outcome.code || 'PEER_DISCONNECTED',
-          message: outcome.reason || 'No se pudo completar el emparejamiento porque una conexión se interrumpió.'
+          error: outcome.code || 'PAIRING_CONFIRMATION_FAILED',
+          message: outcome.reason || 'No se pudo completar el emparejamiento.'
         });
         return;
       }
+
+      // Una desconexión después del commit no deshace el vínculo persistido.
+      // Actualizar y notificar a los sockets que sigan activos; el que esté offline
+      // recuperará el vínculo al autenticarse de nuevo contra Firestore.
       await this.deletePairingOffer(code);
-      const coreAttachment = coreSocket.deserializeAttachment() as SocketAttachment;
-      const terminalAttachment = socket.deserializeAttachment() as SocketAttachment;
-      coreSocket.serializeAttachment({ ...coreAttachment, peerDeviceId: sender.deviceId, linkId: outcome.link.linkId } satisfies SocketAttachment);
-      socket.serializeAttachment({ ...terminalAttachment, peerDeviceId: offer.coreDeviceId, linkId: outcome.link.linkId } satisfies SocketAttachment);
+      const activeCoreSocket = this.findDeviceSocket(offer.coreDeviceId);
+      const activeTerminalSocket = this.findDeviceSocket(sender.deviceId);
+      const peerOnline = Boolean(activeCoreSocket && activeTerminalSocket);
+      if (activeCoreSocket) {
+        const attachment = activeCoreSocket.deserializeAttachment() as SocketAttachment;
+        activeCoreSocket.serializeAttachment({
+          ...attachment,
+          peerDeviceId: sender.deviceId,
+          linkId: outcome.link.linkId
+        } satisfies SocketAttachment);
+      }
+      if (activeTerminalSocket) {
+        const attachment = activeTerminalSocket.deserializeAttachment() as SocketAttachment;
+        activeTerminalSocket.serializeAttachment({
+          ...attachment,
+          peerDeviceId: offer.coreDeviceId,
+          linkId: outcome.link.linkId
+        } satisfies SocketAttachment);
+      }
       const confirmed = {
         type: 'PAIRING_CONFIRMED',
         code,
         link: outcome.link,
         authorization: outcome.authorization,
         subscriptionStatus: outcome.subscriptionStatus || pairStatus.subscriptionStatus,
-        peerOnline: true,
+        peerOnline,
         timestamp: Date.now()
       };
-      sendJson(coreSocket, confirmed);
-      sendJson(socket, confirmed);
-      sendJson(coreSocket, { type: 'PEER_STATUS', peerDeviceId: sender.deviceId, online: true, timestamp: Date.now() });
+      if (activeCoreSocket) sendJson(activeCoreSocket, confirmed);
+      if (activeTerminalSocket) sendJson(activeTerminalSocket, confirmed);
+      if (activeCoreSocket) {
+        sendJson(activeCoreSocket, {
+          type: 'PEER_STATUS',
+          peerDeviceId: sender.deviceId,
+          online: Boolean(activeTerminalSocket),
+          timestamp: Date.now()
+        });
+      }
+      if (activeTerminalSocket) {
+        sendJson(activeTerminalSocket, {
+          type: 'PEER_STATUS',
+          peerDeviceId: offer.coreDeviceId,
+          online: Boolean(activeCoreSocket),
+          timestamp: Date.now()
+        });
+      }
     } catch (error: any) {
       offer.status = 'OFFERING';
       await this.savePairingOffer(offer);

@@ -1915,13 +1915,13 @@ export class VelRelayClient implements RelayClientContract {
       this.subscriptionStatus = msg.subscriptionStatus as SubscriptionRuntimeStatus;
     }
 
-    this.peerOnline = true;
+    this.peerOnline = msg.peerOnline === undefined ? true : Boolean(msg.peerOnline);
     this.lastError = null;
     this.lastPairingErrorCode = null;
     this.revocationStatus = 'NONE';
     this.revocationDetail = null;
     this.setState('LINKED');
-    if (this.hasWebRtcSupport() && this.currentIdentity?.deviceId && this.currentIdentity.pairedPeerDeviceId &&
+    if (this.peerOnline && this.hasWebRtcSupport() && this.currentIdentity?.deviceId && this.currentIdentity.pairedPeerDeviceId &&
       this.currentIdentity.deviceId < this.currentIdentity.pairedPeerDeviceId) {
       void this.ensurePeerConnection(true);
     }
