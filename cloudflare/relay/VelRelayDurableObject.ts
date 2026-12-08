@@ -3,7 +3,6 @@ import {
   createFirestoreRestDeviceStore,
   revokeDeviceAuthorizationAtomic,
   verifyPeerCommunicationAuthorization,
-  type DeviceTransactionContext,
   type DeviceTransactionStore
 } from '../shared/deviceAuthService';
 import {
@@ -70,6 +69,7 @@ interface PairingOffer {
   expectedCoreActiveLinkId: string | null;
   expiresAt: number;
   status: 'OFFERING' | 'CLAIMING' | 'CONFIRMING';
+  claimerDeviceId?: string;
 }
 
 const AUTH_CHALLENGE_TTL_MS = 30_000;
@@ -556,6 +556,7 @@ export class VelRelayDurableObject {
       return;
     }
     offer.status = 'CLAIMING';
+    offer.claimerDeviceId = sender.deviceId;
     await this.savePairingOffer(offer);
     const store = this.getDeviceStore();
     try {
@@ -648,13 +649,16 @@ export class VelRelayDurableObject {
       sendJson(socket, { type: 'PAIRING_ERROR', code, linkId: offer.linkId, error: 'PAIRING_CONFIRMATION_IN_PROGRESS', message: 'La confirmación ya está en curso.' });
       return;
     }
-    if (sender.deviceId !== offer.coreDeviceId) {
+    if (sender.deviceId !== offer.coreDeviceId && sender.deviceId !== offer.claimerDeviceId) {
       sendJson(socket, { type: 'PAIRING_ERROR', code, error: 'UNAUTHORIZED_ACTION', message: 'No participas en esta sesión de emparejamiento.' });
       return;
     }
     await this.deletePairingOffer(code);
     const cancelled = { type: 'PAIRING_CANCELLED', code, linkId: offer.linkId, reason: String(message.reason || 'CANCELLED'), timestamp: Date.now() };
     sendJson(socket, cancelled);
+    const peerId = sender.deviceId === offer.coreDeviceId ? offer.claimerDeviceId : offer.coreDeviceId;
+    const peerSocket = peerId ? this.findDeviceSocket(peerId, socket) : null;
+    if (peerSocket) sendJson(peerSocket, cancelled);
   }
 
   private async handleRevokeDevice(socket: DurableSocket, sender: SocketAttachment, message: Record<string, any>): Promise<void> {
