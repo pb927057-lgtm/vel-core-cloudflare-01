@@ -1,6 +1,11 @@
 import { jsonResponse } from '../../cloudflare/shared/http';
 import type { CloudflarePagesContext } from '../../cloudflare/shared/types';
 
+/**
+ * The relay endpoint is derived from the same Worker origin that serves the PWA.
+ * Render/legacy relay environment variables are intentionally ignored.
+ * The endpoint is advertised only after the Durable Object relay is explicitly enabled.
+ */
 export async function handleRelayConfig(context: CloudflarePagesContext): Promise<Response> {
   const { request, env = {} } = context;
 
@@ -9,40 +14,33 @@ export async function handleRelayConfig(context: CloudflarePagesContext): Promis
       configured: false,
       wssUrl: null,
       error: 'Método no permitido. Utilizar GET.'
-    });
+    }, { 'Cache-Control': 'no-store' });
   }
 
-  const cleanEnvValue = (val?: string) =>
-    String(val || '')
-      .trim()
-      .replace(/^["']|["']$/g, '')
-      .trim();
-
-  const rawServerUrl = cleanEnvValue(env.VEL_RELAY_WSS_URL);
-  const rawViteUrl = cleanEnvValue(env.VITE_VEL_RELAY_WSS_URL);
-
-  const resolved = rawServerUrl || rawViteUrl;
-  let isValidWsUrl = false;
-  try {
-    const parsed = new URL(resolved);
-    isValidWsUrl =
-      parsed.protocol === 'wss:' &&
-      Boolean(parsed.hostname) &&
-      !parsed.username &&
-      !parsed.password;
-  } catch {
-    isValidWsUrl = false;
-  }
-
-  if (!isValidWsUrl) {
+  if (env.VEL_DURABLE_RELAY_ENABLED !== 'true') {
     return jsonResponse(
       200,
       {
         configured: false,
         wssUrl: null,
-        source: 'none',
-        message:
-          'Relay WebSocket pendiente de despliegue y configuración (definir VEL_RELAY_WSS_URL en Cloudflare Workers como variable de entorno de ejecución).'
+        source: 'cloudflare_durable_object',
+        code: 'DURABLE_RELAY_NOT_READY',
+        message: 'El relay propio de Cloudflare todavía no está habilitado. No se utiliza un relay externo.'
+      },
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+
+  const requestUrl = new URL(request.url);
+  if (requestUrl.protocol !== 'https:' || !requestUrl.hostname) {
+    return jsonResponse(
+      503,
+      {
+        configured: false,
+        wssUrl: null,
+        source: 'cloudflare_durable_object',
+        code: 'INVALID_WORKER_ORIGIN',
+        message: 'No se pudo determinar un origen HTTPS válido para el relay de Cloudflare.'
       },
       { 'Cache-Control': 'no-store' }
     );
@@ -52,8 +50,8 @@ export async function handleRelayConfig(context: CloudflarePagesContext): Promis
     200,
     {
       configured: true,
-      wssUrl: resolved.replace(/\/+$/, ''),
-      source: rawServerUrl ? 'env' : 'vite_env'
+      wssUrl: `wss://${requestUrl.host}/api/relay`,
+      source: 'cloudflare_durable_object'
     },
     { 'Cache-Control': 'no-store' }
   );

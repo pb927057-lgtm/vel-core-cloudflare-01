@@ -48,6 +48,8 @@ jobs:
           node -e 'const h = require("fs").readFileSync("index.html", "utf8"); if (!h.includes(`<meta name="referrer" content="no-referrer"`)) throw new Error("Activation return tokens must not leak via Referer headers")'
       - name: Cloudflare API regression tests
         run: npx tsx test/test-cloudflare-functions.ts
+      - name: Cloudflare relay sharding and P2P-only tests
+        run: npx tsx test/test-cloudflare-relay.ts
       - name: CORE-only file transfer tests
         run: npx tsx test/test-stage2-file-transfer.ts
       - name: Camera capture and MÓVIL no-persistence tests

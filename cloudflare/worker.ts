@@ -98,7 +98,15 @@ export default {
           Upgrade: 'websocket', 'Cache-Control': 'no-store'
         });
       }
-      const id = env.VEL_RELAY.idFromName('vel-relay-global-v1');
+      const shard = url.searchParams.get('shard') || '';
+      if (!/^[a-f0-9]{64}$/i.test(shard)) {
+        return jsonResponse(400, {
+          success: false,
+          error: 'Falta el identificador técnico de cuenta para distribuir la conexión.',
+          code: 'SUBSCRIPTION_SHARD_REQUIRED'
+        }, { 'Cache-Control': 'no-store' });
+      }
+      const id = env.VEL_RELAY.idFromName('vel-subscription-v1:' + shard.toLowerCase());
       return env.VEL_RELAY.get(id).fetch(request);
     }
 
