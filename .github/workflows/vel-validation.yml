@@ -60,6 +60,8 @@ jobs:
         run: npx tsx test/test-offline-reconnection.ts
       - name: End-to-end encryption tests
         run: npx tsx test/test-relay-e2ee.ts
+      - name: WebRTC P2P content isolation tests
+        run: npx tsx test/test-webrtc-p2p-policy.ts
       - name: WebSocket relay authorization and RAM-only tests
         run: npx tsx server-vel-repo/test-relay.ts
       - name: Pairing and subscription access tests
