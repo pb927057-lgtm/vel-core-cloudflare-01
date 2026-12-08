@@ -292,12 +292,12 @@ async function runTests() {
 
   const confRes = await handleRelayConfig({
     request: new Request('https://proyecto-vel.pages.dev/api/relay-config', { method: 'GET' }),
-    env: { VEL_RELAY_WSS_URL: 'wss://server-vel.onrender.com/' }
+    env: { VEL_DURABLE_RELAY_ENABLED: 'true' }
   });
   const confJson = await confRes.json();
   assert(
-    confJson.configured === true && confJson.wssUrl === 'wss://server-vel.onrender.com',
-    '/api/relay-config entrega URL WSS configurada limpia'
+    confJson.configured === true && confJson.wssUrl === 'wss://proyecto-vel.pages.dev/api/relay',
+    '/api/relay-config entrega la URL WSS del relay nativo de Cloudflare'
   );
 
   const healthResp = await fetch(`http://127.0.0.1:${port}/health`);
