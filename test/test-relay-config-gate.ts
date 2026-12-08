@@ -55,5 +55,5 @@ const missingUrl = resolveRelayConfigResponse({
 }, fallback, false);
 assert(missingUrl.wssUrl === fallback.wssUrl, 'Una respuesta habilitada sin URL válida utiliza el fallback seguro disponible');
 
-console.log(`\\nRelay configuration gate tests: ${passed} passed, ${failed} failed.`);
+console.log(`\nRelay configuration gate tests: ${passed} passed, ${failed} failed.`);
 if (failed > 0) process.exitCode = 1;
