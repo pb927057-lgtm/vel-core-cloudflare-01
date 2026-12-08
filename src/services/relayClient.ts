@@ -1968,7 +1968,7 @@ export class VelRelayClient implements RelayClientContract {
 
   /**
    * Cifra el paquete con AES-256-GCM (clave compartida ECDH P-256) y lo envía
-   * al otro teléfono conectado a través del Relay (sin guardar en la nube).
+   * al otro teléfono por WebRTC DataChannel; el WebSocket solo realiza señalización.
    * Si falla el cifrado, nunca envía información en texto claro.
    */
   public async sendRelayPayload(

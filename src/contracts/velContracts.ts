@@ -1,7 +1,7 @@
 /**
  * Contratos técnicos oficiales de VEL 0.1
- * Base compartida para identidad, emparejamiento simple en 1 paso,
- * transmisión directa por Relay en memoria y custodia local en ambos teléfonos.
+ * Base compartida para identidad, emparejamiento, señalización Cloudflare,
+ * transferencia directa WebRTC P2P y custodia local del contenido en CORE.
  */
 
 export type DeviceRole = 'CORE' | 'TERMINAL';
@@ -246,7 +246,7 @@ export interface PairingSessionContract {
 }
 
 /**
- * Mensajes de datos directos teléfono-a-teléfono a través del Relay TLS (WSS) sin almacenamiento en la nube.
+ * Envoltorio de datos cifrados para el canal directo WebRTC DataChannel; el WebSocket de señalización no transporta contenido.
  */
 export type RelayDataPayload =
   | {

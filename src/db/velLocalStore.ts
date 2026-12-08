@@ -9,7 +9,7 @@ import { VelUnifiedStorageAdapter, velDb } from './db';
 import { hashBlobIncremental } from '../crypto/fileHash';
 
 export const MAX_VEL_FILE_BYTES = 100 * 1024 * 1024; // 100 MB por archivo
-export const VEL_CHUNK_SIZE_BYTES = 128 * 1024; // 128 KB por fragmento sobre WSS
+export const VEL_CHUNK_SIZE_BYTES = 128 * 1024; // 128 KB por fragmento sobre WebRTC DataChannel
 
 export interface LocalStorageStats {
   itemCount: number;
