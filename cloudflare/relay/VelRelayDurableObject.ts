@@ -230,7 +230,13 @@ export class VelRelayDurableObject {
         await this.routePeerSignal(socket, attachment, message);
         return;
       case 'RELAY_DATA':
-        await this.routeEncryptedData(socket, attachment, message);
+        sendJson(socket, {
+          type: 'DELIVERY_FAILED',
+          operationId: String(message.operationId || ''),
+          recipientId: String(message.recipientId || ''),
+          reason: 'P2P_REQUIRED',
+          message: 'El relay Cloudflare solo transporta señalización. El contenido debe viajar directamente entre los teléfonos por WebRTC.'
+        });
         return;
       case 'PAIRING_OFFER':
         await this.handlePairingOffer(socket, attachment, message);
@@ -922,103 +928,6 @@ export class VelRelayDurableObject {
     });
   }
 
-  private async routeEncryptedData(
-    senderSocket: DurableSocket,
-    sender: SocketAttachment,
-    message: Record<string, any>
-  ): Promise<void> {
-    const senderId = String(message.senderId || '').trim();
-    const recipientId = String(message.recipientId || '').trim();
-    const linkId = String(message.linkId || '').trim();
-    const operationId = String(message.operationId || '').trim();
-    const payload = message.payload;
-    const timestamp = Number(message.timestamp);
-
-    if (
-      senderId !== sender.deviceId ||
-      !recipientId ||
-      recipientId !== sender.peerDeviceId ||
-      !linkId ||
-      linkId !== sender.linkId ||
-      !operationId ||
-      !payload ||
-      typeof payload !== 'object' ||
-      !Number.isSafeInteger(timestamp)
-    ) {
-      sendJson(senderSocket, { type: 'ERROR', error: 'INVALID_RELAY_DATA', operationId });
-      return;
-    }
-
-    let authorizationCheck;
-    try {
-      const store = this.getDeviceStore();
-      authorizationCheck = await verifyPeerCommunicationAuthorization(store, senderId, recipientId);
-      if (!authorizationCheck.authorized || !authorizationCheck.link || authorizationCheck.link.linkId !== linkId) {
-        if (authorizationCheck.reasonCode === 'DEVICE_REVOKED') {
-          sendJson(senderSocket, { type: 'REVOCATION_NOTICE', message: 'Este dispositivo fue desvinculado en VEL CORE.', timestamp: Date.now() });
-          senderSocket.close(4003, 'Device revoked');
-          return;
-        }
-        sendJson(senderSocket, {
-          type: 'DELIVERY_FAILED',
-          operationId,
-          recipientId,
-          reason: authorizationCheck.reasonCode || 'UNAUTHORIZED',
-          message: 'No existe autorización activa entre ambos teléfonos.'
-        });
-        return;
-      }
-      const pairStatus = await verifyPairSubscriptionAccess(store, {
-        coreSubscriptionUid: authorizationCheck.device?.subscriptionUid,
-        terminalSubscriptionUid: authorizationCheck.peerDevice?.subscriptionUid,
-        linkSubscriptionUid: authorizationCheck.link.subscriptionUid,
-        authorizationSubscriptionUid: authorizationCheck.authorization?.subscriptionUid
-      }, new Date());
-      if (!pairStatus.ok) {
-        sendJson(senderSocket, { type: 'SUBSCRIPTION_STATUS', subscriptionStatus: pairStatus.subscriptionStatus, timestamp: Date.now() });
-        sendJson(senderSocket, {
-          type: 'DELIVERY_FAILED',
-          operationId,
-          recipientId,
-          reason: pairStatus.code || 'SUBSCRIPTION_EXPIRED',
-          message: pairStatus.reason || 'No se pudo validar una suscripción activa para ambos teléfonos.'
-        });
-        return;
-      }
-    } catch {
-      sendJson(senderSocket, {
-        type: 'DELIVERY_FAILED',
-        operationId,
-        recipientId,
-        reason: 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE',
-        message: 'No se pudo comprobar la autorización en este momento. Reintenta manualmente.'
-      });
-      return;
-    }
-
-    const peerSocket = this.findDeviceSocket(recipientId, senderSocket);
-    if (!peerSocket) {
-      sendJson(senderSocket, {
-        type: 'DELIVERY_FAILED',
-        operationId,
-        recipientId,
-        reason: 'RECIPIENT_OFFLINE',
-        message: 'El otro teléfono no está conectado. No se guardó una cola; vuelve a intentarlo manualmente.'
-      });
-      return;
-    }
-
-    sendJson(peerSocket, {
-      type: 'RELAY_DATA',
-      senderId,
-      recipientId,
-      linkId,
-      operationId,
-      payload,
-      timestamp
-    });
-    sendJson(senderSocket, { type: 'MESSAGE_ROUTED', operationId, recipientId, timestamp: Date.now() });
-  }
 
   async webSocketClose(socket: DurableSocket): Promise<void> {
     const attachment = socket.deserializeAttachment() as SocketAttachment | null;
