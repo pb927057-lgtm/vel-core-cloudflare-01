@@ -1,6 +1,6 @@
 # Servidor Relay antiguo — archivo histórico
 
-<badge>LEGADO — NO DESPLEGAR PARA LA ARQUITECTURA ACTUAL DE VEL</badge>
+**LEGADO — NO DESPLEGAR PARA LA ARQUITECTURA ACTUAL DE VEL**
 
 Este paquete pertenece a la etapa anterior en la que VEL utilizaba un servidor WebSocket independiente. Se conserva para consulta técnica y recuperación histórica, pero ya no es el relay previsto para VEL 0.1.
 
