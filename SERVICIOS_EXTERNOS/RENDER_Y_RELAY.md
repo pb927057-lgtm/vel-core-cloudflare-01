@@ -1,100 +1,70 @@
-# SERVICIO EXTERNO — RENDER Y SERVIDOR RELAY
+# VEL 0.1 — Render y servidor Relay
 
-Guía oficial de integración, configuración y diagnóstico del servidor Relay WebSocket en **Render** para **VEL 0.1**.
+Guía operativa del relay WebSocket que usa actualmente la PWA. Este documento describe el código del repositorio; **no confirma por sí solo qué configuración tiene guardada el servicio en el panel de Render**.
 
----
+## Implementación que debe ejecutarse
 
-## 1. Para qué se usa en VEL
+La implementación activa para las pruebas de VEL 0.1 es:
 
-Render aloja el **servidor Relay WebSocket persistente en Node.js** (`server-vel/relay-server.ts` / `server-vel-repo/relay-server.ts`).
+- Archivo: `server-vel-repo/relay-server.ts`
+- Paquete standalone: `server-vel-repo/package.json`
+- Pruebas del protocolo: `server-vel-repo/test-relay.ts`
+- Script desde la raíz del repositorio: `npm run relay:start`, definido en el `package.json` raíz y dirigido a `server-vel-repo/relay-server.ts`.
 
-Cloudflare Workers está orientado a peticiones HTTP efímeras, por lo que VEL utiliza Render para mantener sockets `wss://` abiertos en tiempo real entre **VEL CORE** y **VEL MÓVIL**:
+`server-vel/relay-server.ts` es una implementación heredada distinta. No debe confundirse con el relay que ejecutan el script raíz y las pruebas E2E actuales.
 
-- Gestiona el emparejamiento en 1 paso mediante códigos numéricos de 6 dígitos (`PAIRING_OFFER`, `PAIRING_CLAIM`, `PAIRING_CONFIRMED`).
-- Autentica cada dispositivo mediante **Firebase ID Token**, firma criptográfica de desafío y validación en **Cloud Firestore**.
-- Reenvía paquetes cifrados E2EE (`RELAY_DATA`) **exclusivamente en memoria RAM** de teléfono a teléfono. Nunca guarda fotos, vídeos, notas ni archivos en disco, base de datos ni nube, y notifica `RECIPIENT_OFFLINE` si CORE no está conectado.
+## Configuración de Render
 
----
+Hay dos formas coherentes de configurar el servicio. La configuración que realmente está guardada en Render debe comprobarse en el Dashboard antes de cambiarla.
 
-## 2. Cómo acceder al panel
+### Opción A — Repositorio completo como Root Directory
 
-1. Inicia sesión en **Render Dashboard** (`https://dashboard.render.com/`).
-2. Selecciona el **Web Service** correspondiente al Relay de VEL.
+- Root Directory: vacío (raíz del repositorio)
+- Runtime: Node.js 20 o superior
+- Build Command: `npm install`
+- Start Command: `npm run relay:start`
+- Health Check Path: `/health`
 
----
+El script raíz inicia `server-vel-repo/relay-server.ts`.
 
-## 3. Qué proyecto o servicio corresponde exactamente
+### Opción B — Subdirectorio standalone como Root Directory
 
-- **URL de producción WebSocket:** `wss://server-vel.onrender.com`
-- **URL de salud HTTP:** `https://server-vel.onrender.com/health`
-- **Archivos en el repositorio:**
-  - `server-vel/relay-server.ts`, `server-vel/test-relay.ts`, `server-vel/DEPLOY.md`
-  - Paquete standalone de despliegue: `server-vel-repo/` (`package.json`, `relay-server.ts`, `contracts/`, `crypto/`, `shared/`, `.env.example`, `tsconfig.json`)
-- **Script de ejecución (`package.json`):**
-  - En raíz: `"relay:start": "tsx server-vel/relay-server.ts"`
-  - En `server-vel-repo/package.json`: `"start": "tsx relay-server.ts"` / `"relay:start": "tsx relay-server.ts"`
+- Root Directory: `server-vel-repo`
+- Runtime: Node.js 20 o superior
+- Build Command: `npm install`
+- Start Command: `npm start`
+- Health Check Path: `/health`
 
----
+En esta opción Render instala las dependencias del paquete standalone y ejecuta su `relay-server.ts`.
 
-## 4. Qué configuraciones requiere
+**No mezclar las opciones:** si Root Directory es `server-vel-repo`, no usar el script raíz `npm run relay:start`; si Root Directory está vacío, no asumir que el paquete standalone se instala como directorio raíz.
 
-En el servicio Web de **Render**:
+## Variables de entorno
 
-- **Environment / Runtime:** Node (`>= 20.0.0`)
-- **Build Command:** `npm install`
-- **Start Command:** `npm run relay:start` (o `npm start` si despliegas desde `server-vel-repo/`)
-- **Health Check Path:** `/health`
-- **Plan actual documentado en `server-vel/DEPLOY.md`:** Free Tier de Render (*nota operativa:* se suspende tras ~15 minutos sin sockets WebSocket activos; la primera conexión tras reposo tarda entre 30 y 50 segundos).
+Configurar en Render, sin incluir valores secretos en GitHub:
 
----
+| Variable | Uso |
+|---|---|
+| `FIREBASE_PROJECT_ID` | Identificador del proyecto Firebase: `proyecto-vel` |
+| `FIREBASE_SERVICE_ACCOUNT` | Credencial de servicio Firebase Admin para validar tokens y acceder a Firestore |
+| `RELAY_ALLOWED_ORIGINS` | Orígenes HTTPS permitidos; incluir el origen real de la PWA |
+| `PORT` | Puerto que Render inyecta automáticamente |
 
-## 5. Qué variables o secretos utiliza
+No cargar credenciales de Mercado Pago en el relay. Esas credenciales pertenecen al Worker de Cloudflare.
 
-*Nunca incluir valores reales de cuentas de servicio ni tokens de Firebase en el repositorio.*
+## Verificaciones después de un despliegue autorizado
 
-| Variable | Obligatoria | Función |
-|---|---|---|
-| `FIREBASE_PROJECT_ID` | Sí | `proyecto-vel` |
-| `FIREBASE_SERVICE_ACCOUNT` | Sí | JSON o Base64 de cuenta de servicio Firebase Admin SDK para validar tokens y leer/actualizar `dispositivos`, `vinculaciones`, `autorizaciones` y `suscriptores`. |
-| `RELAY_ALLOWED_ORIGINS` | Sí en producción | Orígenes HTTPS permitidos separados por coma (por ejemplo `https://vel-core-cloudflare-01.pb927057.workers.dev`). |
-| `PORT` | Automática en Render | Inyectada por Render en tiempo de ejecución. |
-| `RELAY_PORT` | Opcional (local) | Puerto de respaldo si no existe `PORT` (por defecto `8080`). |
+1. Abrir `https://server-vel.onrender.com/health`; comprobar HTTP 200 y que Firebase Admin figure configurado.
+2. Consultar `https://vel-core-cloudflare-01.pb927057.workers.dev/api/relay-config`; debe devolver `configured: true` y la URL WSS esperada.
+3. Abrir la PWA en dos teléfonos y verificar autenticación, emparejamiento y conexión.
+4. Transferir un archivo de prueba y confirmar recepción en CORE.
+5. Desconectar CORE y comprobar que MÓVIL informa que el destinatario no está disponible, sin almacenar ni poner en cola el contenido.
 
-*Nota de aislamiento:* Las credenciales de **Mercado Pago** (`MP_ACCESS_TOKEN`, `MP_WEBHOOK_SECRET`) **no deben cargarse en Render**; corresponden únicamente a Cloudflare Workers.
+Una compilación o CI verde no sustituye estas verificaciones en el servicio desplegado ni la prueba física con dos teléfonos.
 
----
+## Límites y seguridad
 
-## 6. Cómo se conecta o verifica
-
-1. **Prueba HTTP directa:**
-   - Abrir `https://server-vel.onrender.com/health`.
-   - Respuesta esperada: HTTP `200` JSON con `"status": "UP"` y `"firebaseAdminConfigured": true`.
-2. **Prueba desde Cloudflare hacia el cliente:**
-   - Verificar que `/api/relay-config` en Cloudflare devuelve `"wssUrl": "wss://server-vel.onrender.com"`.
-3. **Prueba en la PWA:**
-   - Abrir VEL en dos teléfonos en producción y comprobar que el estado pasa de conectando a **CONECTADO al servidor** y luego a **CONECTADO con tu VEL CORE / VEL MÓVIL**.
-4. **Prueba automatizada local del protocolo Relay:**
-   - En `server-vel-repo/`: `npm test` (`tsx test-relay.ts`) y pruebas en raíz `test/test-relay-e2ee.ts` / `test/test-pairing-states-controlled.ts`.
-
----
-
-## 7. Cómo se actualiza la configuración
-
-- **Variables de entorno en Render:**
-  1. Ir a **Render Dashboard → Web Service → Environment**.
-  2. Modificar o agregar la variable y guardar (*Save Changes*); Render reinicia el servicio automáticamente.
-- **Actualización de código del Relay:**
-  1. Si se edita `server-vel/relay-server.ts`, sincronizar los archivos equivalentes en `server-vel-repo/` si el repositorio conectado a Render apunta allí.
-  2. Tras autorizar el cambio, disparar un nuevo deploy desde Render o mediante push al repositorio conectado.
-
----
-
-## 8. Cómo detectar y resolver errores de conexión
-
-| Síntoma | Causa probable | Resolución |
-|---|---|---|
-| Tarda ~30–50 segundos en conectar tras inactividad | Suspensión (*spin down*) del Free Tier de Render | Esperar a que despierte el servicio y pulsar **Conectar** si el intento inicial agotó tiempo. |
-| `/health` devuelve `"firebaseAdminConfigured": false` | Falta `FIREBASE_SERVICE_ACCOUNT` o tiene formato inválido | Revisar la variable en Render → Environment y validar que `FIREBASE_PROJECT_ID=proyecto-vel`. |
-| WebSocket cierra inmediatamente durante el handshake | El dominio desde donde abres VEL no figura en `RELAY_ALLOWED_ORIGINS` | Añadir el origen exacto HTTPS (`https://vel-core-cloudflare-01.pb927057.workers.dev`) en `RELAY_ALLOWED_ORIGINS`. |
-| Mensaje `RECIPIENT_OFFLINE` al enviar desde MÓVIL | El Relay funciona, pero el teléfono CORE no tiene el socket abierto | Abrir VEL en el teléfono CORE hasta ver estado **CONECTADO al servidor** y reintentar el envío en MÓVIL. |
-| Error `401` / rechazo de autenticación en socket | Token anónimo caducado, reloj desfasado o dispositivo revocado en Firestore | Verificar estado en `⚙ Ajustes`, refrescar sesión o volver a vincular si el móvil fue revocado. |
+- El relay transporta datos cifrados en memoria; no debe persistir contenido de archivos, SDP ni candidatos ICE.
+- No habilitar el relay experimental de Durable Objects ni cambiar el endpoint del cliente como parte de una actualización del relay Render.
+- No modificar secretos, facturación, plan, variables, Root Directory ni desplegar producción sin autorización explícita.
+- No se ha confirmado desde este repositorio si Render tiene Auto-Deploy habilitado, qué commit está activo ni qué Root Directory/Build Command/Start Command tiene configurados. Verificar esos datos en Render antes de cualquier despliegue.
