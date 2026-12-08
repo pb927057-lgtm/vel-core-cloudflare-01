@@ -517,6 +517,37 @@ export class VelRelayDurableObject {
         };
       }
 
+      const coreInTransaction = await ctx.getDevice(offer.coreDeviceId);
+      if (
+        coreInTransaction &&
+        coreInTransaction.activeLinkId &&
+        coreInTransaction.activeLinkId !== offer.linkId &&
+        coreInTransaction.activeLinkId !== offer.expectedCoreActiveLinkId
+      ) {
+        return {
+          ok: false as const,
+          statusCode: 409,
+          code: 'STALE_PAIRING_OFFER',
+          reason: 'Ya existe una vinculación más reciente en VEL CORE; esta oferta quedó obsoleta.'
+        };
+      }
+      const terminalInTransaction = await ctx.getDevice(terminal.deviceId || '');
+      if (
+        terminalInTransaction &&
+        terminalInTransaction.activeLinkId &&
+        terminalInTransaction.activeLinkId !== offer.linkId
+      ) {
+        const existingTerminalLink = await ctx.getLink(terminalInTransaction.activeLinkId);
+        if (existingTerminalLink && existingTerminalLink.status === 'active') {
+          return {
+            ok: false as const,
+            statusCode: 409,
+            code: 'TERMINAL_ALREADY_PAIRED',
+            reason: 'Este VEL MÓVIL ya tiene un vínculo activo.'
+          };
+        }
+      }
+
       class OfferNoLongerValidAbort extends Error {}
       const ensureOfferValid = () => {
         if (!isStillValid()) throw new OfferNoLongerValidAbort();
