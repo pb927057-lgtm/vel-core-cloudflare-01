@@ -63,6 +63,7 @@ import {
 } from './services/firebase';
 import {
   getVelConnectionDisplayStatus,
+  resolveRelayConfigResponse,
   isCurrentBrowserDevOrPreviewEnv,
   isProductionRelayUrl,
   OFFICIAL_CLOUDFLARE_APP_URL,
@@ -225,24 +226,10 @@ export function App() {
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       if (res.ok && ct.includes('application/json')) {
         const data = (await res.json()) as RelayServerConfigResponse;
-        if (data.configured && data.wssUrl) {
-          const cleanWssUrl = data.wssUrl.replace(/\/+$/, '');
-          if (isCurrentBrowserDevOrPreviewEnv() && isProductionRelayUrl(cleanWssUrl)) {
-            setRelayConfig({
-              configured: false,
-              wssUrl: null,
-              source: 'none',
-              message: PREVIEW_RELAY_DISABLED_NOTICE
-            });
-            return;
-          }
-          setRelayConfig({
-            configured: true,
-            wssUrl: cleanWssUrl,
-            source: data.source || 'env'
-          });
-          return;
-        }
+        setRelayConfig(
+          resolveRelayConfigResponse(data, fallback, isCurrentBrowserDevOrPreviewEnv())
+        );
+        return;
       }
       setRelayConfig(fallback);
     } catch {
