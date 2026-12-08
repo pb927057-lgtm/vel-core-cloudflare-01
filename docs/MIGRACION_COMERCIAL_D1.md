@@ -6,11 +6,15 @@ El entorno comercial de desarrollo utiliza un Worker separado llamado `vel-core-
 
 - Worker de producción: `vel-core-cloudflare-01` (sin cambios).
 - Worker de desarrollo: `vel-core-cloudflare-01-dev`.
-- Binding disponible en desarrollo: `VEL_DB`.
+- Binding D1 disponible en desarrollo: `VEL_DB`.
 - Base D1: `vel-commercial-dev`.
 - Database ID: `5b0a680a-8dee-497b-94e2-008aa59de3ee`.
 
 El binding D1 se declara únicamente dentro de `env.dev`. No se agrega `VEL_DB` al entorno predeterminado de producción. El nombre de Worker distinto evita que el despliegue de desarrollo sustituya al Worker principal.
+
+Wrangler no hereda bindings entre entornos nombrados. Por eso `VEL_RELAY` y su migración Durable Object también se declaran expresamente dentro de `env.dev`. Cloudflare crea el espacio Durable Object del Worker `vel-core-cloudflare-01-dev` separado del espacio del Worker principal; no debe apuntarse al script de producción.
+
+Los secretos de Cloudflare tampoco se heredan. No copiar secretos productivos al Worker de desarrollo. Si una prueba futura necesita Firebase u otro servicio externo, crear secretos de desarrollo separados y con permisos mínimos.
 
 ## Estado de la base de desarrollo
 
@@ -38,9 +42,9 @@ El chequeo local de configuración, sin publicar cambios, es:
 npx wrangler@4.135.0 deploy --dry-run --env dev --outdir /tmp/vel-worker-dev-dry-run
 ```
 
-El pipeline de GitHub ejecuta este dry-run para validar que Wrangler reconoce el entorno y el binding D1. Un dry-run no crea ni despliega el Worker en Cloudflare.
+El pipeline de GitHub ejecuta este dry-run para validar que Wrangler reconoce el entorno y sus bindings. Un dry-run no crea ni despliega el Worker en Cloudflare.
 
-Después del despliegue real, comprobar el Worker `vel-core-cloudflare-01-dev` en Cloudflare y confirmar que el binding `VEL_DB` apunta al Database ID indicado. La comprobación de runtime debe ser de solo lectura antes de habilitar cualquier escritura comercial.
+Después del despliegue real, comprobar el Worker `vel-core-cloudflare-01-dev` en Cloudflare y confirmar que `VEL_DB` apunta al Database ID indicado y que `VEL_RELAY` pertenece al Worker de desarrollo. La comprobación de runtime debe ser de solo lectura antes de habilitar cualquier escritura comercial.
 
 ## Límites de seguridad y migración
 
@@ -53,4 +57,4 @@ Después del despliegue real, comprobar el Worker `vel-core-cloudflare-01-dev` e
 - No se habilitan escrituras D1 desde endpoints comerciales.
 - No se despliega producción ni se modifican secretos de Cloudflare.
 
-La siguiente etapa, una vez verificado el binding en runtime, será implementar y probar un adaptador D1 de lectura controlada. El cambio de autoridad comercial requerirá una etapa independiente, conciliación de datos y aprobación expresa.
+La siguiente etapa, una vez verificados los bindings en runtime, será implementar y probar un adaptador D1 de lectura controlada. El cambio de autoridad comercial requerirá una etapa independiente, conciliación de datos y aprobación expresa.
