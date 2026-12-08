@@ -648,6 +648,7 @@ export class VelRelayClient implements RelayClientContract {
   }
 
   public notifyNetworkOffline(): void {
+    this.closePeerConnection();
     this.clearReconnectTimer();
     this.stopHeartbeat();
     this.peerOnline = false;
@@ -871,6 +872,7 @@ export class VelRelayClient implements RelayClientContract {
           typeof evtOrCode?.reason === 'string' ? evtOrCode.reason.trim() : '';
 
         this.stopHeartbeat();
+        this.closePeerConnection();
         this.ws = null;
         this.peerOnline = false;
         this.abortPendingWaiters(
@@ -2046,8 +2048,12 @@ export class VelRelayClient implements RelayClientContract {
       return false;
     }
 
-    if (senderId !== identity.pairedPeerDeviceId || linkId !== identity.activeLinkId) {
-      this.emitSecurityError('Paquete rechazado: remitente o vínculo no coincide con el emparejamiento activo.');
+    if (
+      senderId !== identity.pairedPeerDeviceId ||
+      recipientId !== identity.deviceId ||
+      linkId !== identity.activeLinkId
+    ) {
+      this.emitSecurityError('Paquete rechazado: remitente, destinatario o vínculo no coincide con el emparejamiento activo.');
       return false;
     }
 
