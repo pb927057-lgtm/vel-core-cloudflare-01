@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -198,10 +198,10 @@ export function App() {
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadRelayConfiguration = async () => {
+  const loadRelayConfiguration = useCallback(async () => {
     const fallback = getCompiledOrDefaultRelayConfig();
     try {
-      const res = await fetch('/api/relay-config');
+      const res = await fetch('/api/relay-config', { cache: 'no-store' });
       const ct = (res.headers.get('content-type') || '').toLowerCase();
       if (res.ok && ct.includes('application/json')) {
         const data = (await res.json()) as RelayServerConfigResponse;
@@ -214,7 +214,7 @@ export function App() {
     } catch {
       setRelayConfig(fallback);
     }
-  };
+  }, []);
 
   // Inicializar cliente Relay, gestor de archivos y cargar identidad persistida
   useEffect(() => {
@@ -508,6 +508,11 @@ export function App() {
         relayClientRef.current?.notifyNetworkOffline();
         return;
       }
+
+      // La configuración puede haber estado temporalmente inaccesible al abrir VEL.
+      // Consultarla de nuevo al recuperar Internet o volver a la aplicación permite
+      // que el efecto de conexión arranque sin exigir que el usuario reinicie la PWA.
+      await loadRelayConfiguration();
       if (!identity) return;
       if (
         identity.registrationStatus !== 'pending_local' &&
@@ -549,7 +554,7 @@ export function App() {
       window.removeEventListener('online', onRecover);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [identity, relayConfig.configured, relayConfig.wssUrl]);
+  }, [identity, relayConfig.configured, relayConfig.wssUrl, loadRelayConfiguration]);
 
   const effectiveSubStatus =
     sessionSubStatus?.estado === 'cancelado' &&
