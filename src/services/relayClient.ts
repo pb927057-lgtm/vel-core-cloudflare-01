@@ -454,7 +454,7 @@ export class VelRelayClient implements RelayClientContract {
     let pc = this.peerConnection;
     if (signal.kind === 'offer' || signal.kind === 'ice') {
       if (!pc || ['closed', 'failed'].includes(pc.connectionState)) {
-        pc = await this.ensurePeerConnection(false) || undefined;
+        pc = await this.ensurePeerConnection(false);
       }
     }
     if (!pc) return;
