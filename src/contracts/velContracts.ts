@@ -246,7 +246,7 @@ export interface PairingSessionContract {
 }
 
 /**
- * Mensajes de datos directos teléfono-a-teléfono a través del Relay TLS (WSS) sin almacenamiento en la nube.
+ * Envoltorio de datos cifrados para el canal directo WebRTC DataChannel; el WebSocket de señalización no transporta contenido.
  */
 export type RelayDataPayload =
   | {
