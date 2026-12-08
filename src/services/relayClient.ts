@@ -215,6 +215,11 @@ export class VelRelayClient implements RelayClientContract {
     fallbackToHttp: () => void;
   } | null = null;
 
+  private peerConnection: RTCPeerConnection | null = null;
+  private peerDataChannel: RTCDataChannel | null = null;
+  private peerNegotiationInProgress = false;
+  private peerSignalQueue: Record<string, any>[] = [];
+
   private stateListeners = new Set<(state: RelayConnectionState) => void>();
   private snapshotListeners = new Set<(snapshot: RelayClientSnapshot) => void>();
   private connectionLostListeners = new Set<(reason: string) => void>();
@@ -338,6 +343,169 @@ export class VelRelayClient implements RelayClientContract {
       linkId: local.activeLinkId,
       peerDeviceId: local.pairedPeerDeviceId
     };
+  }
+
+  private hasWebRtcSupport(): boolean {
+    return typeof RTCPeerConnection !== 'undefined';
+  }
+
+  private closePeerConnection(): void {
+    this.peerNegotiationInProgress = false;
+    this.peerSignalQueue = [];
+    if (this.peerDataChannel) {
+      try { this.peerDataChannel.close(); } catch {}
+      this.peerDataChannel = null;
+    }
+    if (this.peerConnection) {
+      try { this.peerConnection.close(); } catch {}
+      this.peerConnection = null;
+    }
+  }
+
+  private sendPeerSignal(signal: Record<string, unknown>): boolean {
+    const identity = this.currentIdentity;
+    if (!identity?.pairedPeerDeviceId || !identity.activeLinkId) return false;
+    return this.sendRaw({
+      type: 'PEER_SIGNAL',
+      senderId: identity.deviceId,
+      recipientId: identity.pairedPeerDeviceId,
+      linkId: identity.activeLinkId,
+      signal,
+      timestamp: Date.now()
+    });
+  }
+
+  private attachPeerDataChannel(channel: RTCDataChannel): void {
+    this.peerDataChannel = channel;
+    channel.binaryType = 'arraybuffer';
+    channel.onopen = () => {
+      this.lastError = null;
+      this.emit();
+    };
+    channel.onclose = () => {
+      if (this.peerDataChannel === channel) this.peerDataChannel = null;
+      this.emit();
+    };
+    channel.onerror = () => {
+      this.lastError = 'Se interrumpió el canal directo entre los teléfonos.';
+      this.emit();
+    };
+    channel.onmessage = (event) => {
+      void this.handlePeerDataMessage(event.data);
+    };
+  }
+
+  private async ensurePeerConnection(createOffer: boolean): Promise<RTCPeerConnection | null> {
+    if (!this.hasWebRtcSupport()) return null;
+    if (this.peerConnection && this.peerConnection.connectionState !== 'closed') return this.peerConnection;
+    const identity = this.currentIdentity;
+    if (this.state !== 'LINKED' || !identity?.pairedPeerDeviceId || !identity.activeLinkId) return null;
+
+    this.closePeerConnection();
+    const pc = new RTCPeerConnection({
+      iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }]
+    });
+    this.peerConnection = pc;
+    pc.onicecandidate = (event) => {
+      if (event.candidate) this.sendPeerSignal({ kind: 'ice', candidate: event.candidate.toJSON() });
+    };
+    pc.ondatachannel = (event) => this.attachPeerDataChannel(event.channel);
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        if (this.peerConnection === pc) {
+          this.peerDataChannel = null;
+          this.lastError = 'No se pudo establecer el canal directo. Comprueba la conexión de ambos teléfonos.';
+          this.emit();
+        }
+      }
+    };
+    if (createOffer) {
+      const channel = pc.createDataChannel('vel-transfer', { ordered: true });
+      this.attachPeerDataChannel(channel);
+      this.peerNegotiationInProgress = true;
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        if (!this.sendPeerSignal({ kind: 'offer', description: pc.localDescription })) {
+          throw new Error('No se pudo enviar la señal de conexión al otro teléfono.');
+        }
+      } catch (error: any) {
+        this.lastError = error?.message || 'No se pudo iniciar la conexión directa.';
+        this.closePeerConnection();
+        this.emit();
+        return null;
+      } finally {
+        this.peerNegotiationInProgress = false;
+      }
+    }
+    return pc;
+  }
+
+  private async handlePeerSignal(message: Record<string, any>): Promise<void> {
+    const identity = this.currentIdentity;
+    if (
+      !identity ||
+      message.senderId !== identity.pairedPeerDeviceId ||
+      message.recipientId !== identity.deviceId ||
+      message.linkId !== identity.activeLinkId ||
+      !message.signal ||
+      typeof message.signal !== 'object'
+    ) return;
+
+    const signal = message.signal as Record<string, any>;
+    let pc = this.peerConnection;
+    if (signal.kind === 'offer' && (!pc || pc.connectionState === 'closed')) {
+      pc = await this.ensurePeerConnection(false) || undefined;
+    }
+    if (!pc) return;
+
+    try {
+      if (signal.kind === 'offer' && signal.description) {
+        await pc.setRemoteDescription(signal.description);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        this.sendPeerSignal({ kind: 'answer', description: pc.localDescription });
+      } else if (signal.kind === 'answer' && signal.description) {
+        await pc.setRemoteDescription(signal.description);
+      } else if (signal.kind === 'ice' && signal.candidate) {
+        await pc.addIceCandidate(signal.candidate);
+      }
+    } catch (error: any) {
+      this.lastError = error?.message || 'No se pudo negociar el canal directo.';
+      this.emit();
+    }
+  }
+
+  private async handlePeerDataMessage(raw: unknown): Promise<void> {
+    try {
+      const text = typeof raw === 'string'
+        ? raw
+        : raw instanceof ArrayBuffer
+        ? new TextDecoder().decode(raw)
+        : '';
+      if (!text || text.length > 350_000) return;
+      const message = JSON.parse(text);
+      if (message?.type === 'P2P_ACK') {
+        const operationId = String(message.operationId || '');
+        const waiter = this.pendingRouteWaiters.get(operationId);
+        if (waiter) {
+          clearTimeout(waiter.timer);
+          this.pendingRouteWaiters.delete(operationId);
+          waiter.resolve({ routed: true, operationId });
+        }
+        return;
+      }
+      if (message?.type !== 'RELAY_DATA') return;
+      const accepted = await this.onIncomingRelayData(message);
+      if (accepted && this.peerDataChannel?.readyState === 'open') {
+        this.peerDataChannel.send(JSON.stringify({
+          type: 'P2P_ACK',
+          operationId: String(message.operationId || '')
+        }));
+      }
+    } catch {
+      this.emitSecurityError('Se rechazó un paquete inválido recibido por el canal directo.');
+    }
   }
 
   private emit() {
@@ -818,6 +986,7 @@ export class VelRelayClient implements RelayClientContract {
       return;
     }
 
+    this.closePeerConnection();
     this.manualDisconnect = true;
     this.clearReconnectTimer();
     this.stopHeartbeat();
@@ -837,6 +1006,7 @@ export class VelRelayClient implements RelayClientContract {
   }
 
   public disconnect(): void {
+    this.closePeerConnection();
     this.manualDisconnect = true;
     this.clearReconnectTimer();
     this.stopHeartbeat();
@@ -966,8 +1136,31 @@ export class VelRelayClient implements RelayClientContract {
 
       case 'PEER_STATUS':
         this.peerOnline = Boolean(msg.online);
+        if (this.peerOnline && this.state === 'LINKED' && this.hasWebRtcSupport()) {
+          const identity = this.currentIdentity;
+          if (identity?.pairedPeerDeviceId && identity.deviceId < identity.pairedPeerDeviceId) {
+            void this.ensurePeerConnection(true);
+          }
+        } else if (!this.peerOnline) {
+          this.closePeerConnection();
+        }
         this.emit();
         return;
+
+      case 'PEER_SIGNAL':
+        await this.handlePeerSignal(msg);
+        return;
+
+      case 'P2P_ACK': {
+        const operationId = String(msg.operationId || '');
+        const waiter = this.pendingRouteWaiters.get(operationId);
+        if (waiter) {
+          clearTimeout(waiter.timer);
+          this.pendingRouteWaiters.delete(operationId);
+          waiter.resolve({ routed: true, operationId });
+        }
+        return;
+      }
 
       case 'PAIRING_OFFER_REGISTERED':
         if (
@@ -1276,7 +1469,11 @@ export class VelRelayClient implements RelayClientContract {
 
     if (activeLinkId && pairedPeerDeviceId) {
       this.setState('LINKED');
+      if (this.peerOnline && this.hasWebRtcSupport() && updated.deviceId < pairedPeerDeviceId) {
+        void this.ensurePeerConnection(true);
+      }
     } else {
+      this.closePeerConnection();
       this.setState('AUTHENTICATED');
     }
     this.startHeartbeat();
@@ -1751,7 +1948,7 @@ export class VelRelayClient implements RelayClientContract {
       this.pendingRouteWaiters.set(operationId, { resolve, timer });
     });
 
-    const sent = this.sendRaw({
+    const envelope = {
       type: 'RELAY_DATA',
       senderId: identity.deviceId,
       recipientId: identity.pairedPeerDeviceId,
@@ -1759,7 +1956,46 @@ export class VelRelayClient implements RelayClientContract {
       operationId,
       payload: encryptedPayload,
       timestamp: Date.now()
-    });
+    };
+    const hasRtc = this.hasWebRtcSupport();
+    const channel = this.peerDataChannel;
+    if (hasRtc && (!channel || channel.readyState !== 'open')) {
+      const waiter = this.pendingRouteWaiters.get(operationId);
+      if (waiter) {
+        clearTimeout(waiter.timer);
+        this.pendingRouteWaiters.delete(operationId);
+      }
+      return {
+        routed: false,
+        operationId,
+        reason: 'P2P_NOT_READY',
+        error: 'El canal directo entre CORE y MÓVIL todavía no está disponible. No se envió el contenido al servidor.'
+      };
+    }
+    let sent = false;
+    if (hasRtc && channel?.readyState === 'open') {
+      try {
+        if (channel.bufferedAmount > 2 * 1024 * 1024) {
+          throw new Error('El canal directo está ocupado. Espera un momento y vuelve a intentarlo.');
+        }
+        channel.send(JSON.stringify(envelope));
+        sent = true;
+      } catch (error: any) {
+        const waiter = this.pendingRouteWaiters.get(operationId);
+        if (waiter) {
+          clearTimeout(waiter.timer);
+          this.pendingRouteWaiters.delete(operationId);
+        }
+        return {
+          routed: false,
+          operationId,
+          reason: 'P2P_SEND_FAILED',
+          error: error?.message || 'No se pudo enviar por el canal directo.'
+        };
+      }
+    } else {
+      sent = this.sendRaw(envelope);
+    }
 
     if (!sent) {
       const waiter = this.pendingRouteWaiters.get(operationId);
@@ -1778,7 +2014,7 @@ export class VelRelayClient implements RelayClientContract {
     return ackPromise;
   }
 
-  private async onIncomingRelayData(msg: Record<string, any>) {
+  private async onIncomingRelayData(msg: Record<string, any>): Promise<boolean> {
     const operationId = String(msg.operationId || '').trim();
     const senderId = String(msg.senderId || '').trim();
     const recipientId = String(msg.recipientId || '').trim();
@@ -1786,17 +2022,17 @@ export class VelRelayClient implements RelayClientContract {
     const rawPayload = msg.payload as Partial<EncryptedRelayPayload> | undefined;
     const timestamp = Number(msg.timestamp || Date.now());
 
-    if (!operationId || !senderId || !rawPayload || typeof rawPayload !== 'object') return;
+    if (!operationId || !senderId || !rawPayload || typeof rawPayload !== 'object') return false;
 
     const identity = this.currentIdentity;
     if (!identity || !identity.activeLinkId || !identity.pairedPeerDeviceId) {
       this.emitSecurityError('Paquete rechazado: dispositivo no emparejado.');
-      return;
+      return false;
     }
 
     if (senderId !== identity.pairedPeerDeviceId || linkId !== identity.activeLinkId) {
       this.emitSecurityError('Paquete rechazado: remitente o vínculo no coincide con el emparejamiento activo.');
-      return;
+      return false;
     }
 
     if (
@@ -1808,7 +2044,7 @@ export class VelRelayClient implements RelayClientContract {
       typeof rawPayload.ciphertextBase64 !== 'string'
     ) {
       this.emitSecurityError('Paquete rechazado: se recibió contenido sin cifrado E2EE válido.');
-      return;
+      return false;
     }
 
     let decrypted: RelayDataPayload;
@@ -1816,7 +2052,7 @@ export class VelRelayClient implements RelayClientContract {
       const keyCtx = await this.getOrDeriveSharedKey();
       if (!keyCtx || keyCtx.linkId !== linkId) {
         this.emitSecurityError('No se pudo derivar la clave compartida para descifrar el paquete.');
-        return;
+        return false;
       }
 
       const aadText = `${linkId}|${rawPayload.itemId}`;
@@ -1829,15 +2065,15 @@ export class VelRelayClient implements RelayClientContract {
 
       if (!plain || typeof plain !== 'object' || plain.itemId !== rawPayload.itemId || typeof plain.kind !== 'string') {
         this.emitSecurityError('Paquete rechazado: contenido descifrado inválido o inconsistente.');
-        return;
+        return false;
       }
       decrypted = plain;
     } catch {
       this.emitSecurityError('Datos alterados o clave inválida rechazados al descifrar (AES-256-GCM).');
-      return;
+      return false;
     }
 
-    if (this.seenIncomingOperationIds.has(operationId)) return;
+    if (this.seenIncomingOperationIds.has(operationId)) return false;
     this.recordSeenOperationId(operationId);
 
     if (this.dataHandler) {
@@ -1850,6 +2086,7 @@ export class VelRelayClient implements RelayClientContract {
         timestamp
       });
     }
+    return true;
   }
 
   public async replacePairedMobile(targetTerminalId?: string | null): Promise<RevokeOutcome> {
