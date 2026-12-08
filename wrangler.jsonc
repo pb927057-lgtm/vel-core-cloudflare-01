@@ -33,5 +33,18 @@
         "VelRelayDurableObject"
       ]
     }
-  ]
+  ],
+  "env": {
+    "dev": {
+      "name": "vel-core-cloudflare-01-dev",
+      "workers_dev": true,
+      "d1_databases": [
+        {
+          "binding": "VEL_DB",
+          "database_name": "vel-commercial-dev",
+          "database_id": "5b0a680a-8dee-497b-94e2-008aa59de3ee"
+        }
+      ]
+    }
+  }
 }
