@@ -1,139 +1,75 @@
-# GUÍA DE DESPLIEGUE Y PUBLICACIÓN — VEL 0.1
+# Guía de despliegue — VEL 0.1
 
-Procedimiento completo y paso a paso para publicar **VEL 0.1** en producción respetando su arquitectura real vigente: **GitHub + Cloudflare Workers (Frontend SPA + `/api/*`) + Render (Relay WebSocket) + Firebase + Blogger**.
+## 1. Arquitectura que se publica
 
-*Advertencia operativa:* Ningún despliegue, commit ni push debe ejecutarse sin autorización expresa del responsable del proyecto.
+El repositorio pb927057-lgtm/vel-core-cloudflare-01 contiene la PWA y el backend Cloudflare. La publicación prevista se realiza en el Worker vel-core-cloudflare-01, con assets dist/ y entrypoint cloudflare/worker.ts.
 
----
+Firebase (proyecto-vel) conserva autenticación y metadatos técnicos/comerciales. El contenido personal no se publica en Firebase ni en Cloudflare: se conserva en CORE y se transfiere directamente por WebRTC DataChannel.
 
-## 1. Relación entre GitHub y los entornos publicados
+Los servicios y carpetas server-vel/ y server-vel-repo/ son legado del relay anterior. No se deben usar como ruta activa de transferencia.
 
-1. **Repositorio fuente principal (`pb927057-lgtm/vel-core-cloudflare-01`):**
-   - Contiene la aplicación React/PWA (`src/`, `public/`, `index.html`), el Worker y endpoints (`cloudflare/`, `functions/api/`, `wrangler.jsonc`), las reglas (`firestore.rules`), el portal Blogger (`blogger/`) y las pruebas (`test/`).
-   - Al actualizar este repositorio, se prepara la base para publicar hacia **Cloudflare Workers** (`vel-core-cloudflare-01`).
-2. **Paquete del servidor Relay (`server-vel-repo/` / `server-vel/`):**
-   - El servicio WebSocket en **Render** (`https://server-vel.onrender.com`) se despliega de forma independiente a partir de `server-vel-repo/` (`relay-server.ts` + `package.json`), separado del ciclo HTTP de Cloudflare Workers.
-3. **Firebase y Blogger:**
-   - `firestore.rules` se actualiza en Firebase Console / Firebase CLI cuando cambian reglas.
-   - `blogger/vel-contratacion-mercadopago.html` se copia manualmente en la entrada/página correspondiente de Blogger solo cuando cambia la integración comercial.
-4. **Nota sobre Netlify (`netlify/`, `DEPLOY-NETLIFY.md`):**
-   - Netlify corresponde a una etapa histórica anterior del proyecto. **No** debe usarse para nuevos despliegues de producción.
+## 2. Antes de publicar
 
----
+1. Confirmar que el cambio está integrado en main.
+2. Revisar que GitHub Actions haya terminado con success.
+3. No publicar secretos en el repositorio.
+4. Confirmar que Cloudflare está conectado al repositorio y rama correctos.
+5. No habilitar VEL_DURABLE_RELAY_ENABLED durante el despliegue inicial.
 
-## 2. Comprobaciones previas obligatorias antes de publicar
+## 3. Publicación desde Cloudflare
 
-Antes de desplegar cualquier cambio, ejecutar en la raíz del proyecto:
+En Cloudflare Dashboard:
 
-```bash
-npm install
-npm run lint
-npx tsc --noEmit
-npm run build
-for f in test/test-*.ts; do npx tsx "$f" || break; done
-```
+1. Abrir Workers & Pages.
+2. Seleccionar vel-core-cloudflare-01.
+3. Revisar el historial de Deployments.
+4. Confirmar que el último despliegue corresponde al SHA de main que se desea publicar y que terminó correctamente.
+5. En Settings → Bindings, comprobar el binding Durable Object VEL_RELAY y la migración SQLite declarada en wrangler.jsonc.
+6. En Settings → Variables and Secrets, comprobar la presencia de FIREBASE_PROJECT_ID y del secreto FIREBASE_SERVICE_ACCOUNT. No abrir ni copiar el valor del secreto.
 
-Confirmar además:
-- Que no existan archivos `.env` con secretos ni credenciales dentro del código que se va a subir o compilar.
-- Que `wrangler.jsonc` conserve `"main": "./cloudflare/worker.ts"`, `"directory": "./dist"` y `"run_worker_first": ["/api/*"]`.
-- Que `public/sw.js` y `src/db/db.ts` coincidan en `VEL_DB_VERSION = 5`.
+No asumir que integrar un PR en GitHub significa que Cloudflare ya publicó el cambio. Verificar el Deployment en el panel.
 
----
+## 4. Comprobaciones HTTP iniciales
 
-## 3. Cómo publicar el frontend y backend en Cloudflare Workers (`vel-core-cloudflare-01`)
+Con el Worker publicado y el relay aún deshabilitado:
 
-El frontend compilado (`dist/`) y las 15 rutas `/api/*` (`cloudflare/worker.ts` + `functions/api/*.ts`) se publican conjuntamente en un único Worker: **`vel-core-cloudflare-01`**.
+- GET https://vel-core-cloudflare-01.pb927057.workers.dev/api/relay-config: debe indicar configured: false y DURABLE_RELAY_NOT_READY.
+- GET https://vel-core-cloudflare-01.pb927057.workers.dev/api/relay: debe responder 503 con DURABLE_RELAY_NOT_READY.
+- GET https://vel-core-cloudflare-01.pb927057.workers.dev/api/get-pricing: comprobar que la API responde JSON según la configuración comercial existente.
 
-### Opción A — Despliegue mediante Wrangler CLI (desde terminal autorizada)
+Estas comprobaciones no demuestran una transferencia P2P.
 
-1. Compilar el paquete de producción del frontend:
-   ```bash
-   npm run build
-   ```
-   *(Genera `./dist` con `index.html`, assets JS/CSS, `manifest.json` y `sw.js`).*
-2. Iniciar sesión en Cloudflare (si es la primera vez en ese equipo):
-   ```bash
-   npx wrangler login
-   ```
-3. Verificar que en **Cloudflare Dashboard → Workers & Pages → `vel-core-cloudflare-01` → Settings → Variables and Secrets** estén cargados:
-   - `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT`
-   - `VEL_RELAY_WSS_URL` (`wss://server-vel.onrender.com`)
-   - `APP_BASE_URL` (`https://vel-core-cloudflare-01.pb927057.workers.dev`)
-   - `MP_ACCESS_TOKEN`, `MP_WEBHOOK_SECRET`, `VEL_ACTIVATION_SECRET` (para cobros)
-4. Publicar Worker + activos estáticos `./dist`:
-   ```bash
-   npx wrangler deploy
-   ```
-   *(Wrangler lee `wrangler.jsonc`, sube `./dist` al binding `ASSETS` y publica `cloudflare/worker.ts`).*
+## 5. Activación controlada del relay
 
-### Opción B — Despliegue conectado desde GitHub en Cloudflare
+Solo en un entorno de prueba y con autorización explícita:
 
-Si Cloudflare Workers está vinculado al repositorio `pb927057-lgtm/vel-core-cloudflare-01`:
-1. Subir únicamente código autorizado y limpio a la rama configurada en GitHub.
-2. En la configuración de Build del Worker en Cloudflare:
-   - **Build command:** `npm run build`
-   - **Deploy command:** `npx wrangler deploy`
-3. Verificar en el historial de *Deployments* de Cloudflare que el build finalizó en estado verde (*Success*).
+1. Confirmar el Worker desplegado y el binding Durable Object.
+2. Confirmar que Firebase Admin puede autenticar y consultar los metadatos necesarios.
+3. Establecer VEL_DURABLE_RELAY_ENABLED=true en el entorno de prueba.
+4. Volver a consultar /api/relay-config; debe entregar la URL WSS del mismo Worker.
+5. Consultar /api/relay sin upgrade WebSocket; debe responder 426, indicando que requiere WebSocket.
+6. Continuar con la prueba física de dos teléfonos.
 
----
+No habilitar en producción hasta completar y revisar las pruebas.
 
-## 4. Cómo publicar o actualizar el servidor Relay en Render (`server-vel`)
+## 6. Prueba física obligatoria
 
-El servidor Relay se publica únicamente cuando cambian archivos dentro de `server-vel/` o `server-vel-repo/`:
+Seguir los pasos de cloudflare/relay/DEPLOY_AND_TEST.md:
+- Emparejar CORE y MÓVIL.
+- Enviar una nota.
+- Enviar un archivo pequeño y comprobar su integridad.
+- Probar Wi-Fi y datos móviles.
+- Desconectar y reconectar.
+- Revocar y reemplazar el móvil.
+- Confirmar que MÓVIL no conserva copias persistentes ni envía contenido por el relay.
 
-1. Asegurar que `server-vel-repo/` contenga la versión actualizada de `relay-server.ts`, `contracts/`, `crypto/`, `shared/` y `package.json`.
-2. Verificar en **Render Dashboard → Web Service → Settings**:
-   - **Build Command:** `npm install`
-   - **Start Command:** `npm run relay:start` (o `npm start` en `server-vel-repo/`)
-   - **Health Check Path:** `/health`
-3. Verificar en **Environment**:
-   - `FIREBASE_PROJECT_ID=proyecto-vel`
-   - `FIREBASE_SERVICE_ACCOUNT` (JSON o Base64 válido)
-   - `RELAY_ALLOWED_ORIGINS=https://vel-core-cloudflare-01.pb927057.workers.dev`
-4. Ejecutar el despliegue en Render (*Manual Deploy → Deploy latest commit* o deploy automático por rama conectada).
+## 7. Criterio de finalización
 
----
+No declarar VEL lista para producción hasta:
+- Deployment Cloudflare verificado.
+- API y Durable Object operativos.
+- Prueba real con dos teléfonos completada.
+- Prueba de carga representativa realizada.
+- Costes y límites revisados.
 
-## 5. Cómo verificar qué versión está publicada en producción
-
-Después de publicar, realizar estas comprobaciones en orden:
-
-1. **Worker HTTP y configuración Relay:**
-   - Abrir `https://vel-core-cloudflare-01.pb927057.workers.dev/api/relay-config`
-   - Verificar respuesta HTTP `200` JSON: `{"configured":true,"wssUrl":"wss://server-vel.onrender.com",...}`.
-2. **Conexión Worker → Firestore:**
-   - Abrir `https://vel-core-cloudflare-01.pb927057.workers.dev/api/get-pricing`
-   - Verificar respuesta JSON de tarifa vigente (nunca HTML).
-3. **Defensa de Share Target:**
-   - Confirmar que `manifest.json` y `sw.js` responden HTTP `200` en la raíz del Worker (`CACHE_NAME = 'vel-static-cache-v7'`).
-4. **Salud del Relay en Render:**
-   - Abrir `https://server-vel.onrender.com/health`
-   - Verificar JSON HTTP `200` con `"status":"UP"` y `"firebaseAdminConfigured":true`.
-5. **Prueba funcional mínima en dispositivos reales:**
-   - En un teléfono **VEL CORE** y un teléfono **VEL MÓVIL**, confirmar que ambos pasan a estado **CONECTADO**, y si hubo cambios de PWA (como WhatsApp Share Target), probar instalación en Android Chrome y envío real desde WhatsApp.
-
----
-
-## 6. Cómo actualizar y cómo volver atrás (Rollback)
-
-### Actualización ordinaria
-
-1. Registrar la modificación planificada en `MODIFICACIONES_VEL.md`.
-2. Aplicar cambios, probar localmente (`lint`, `build`, `17 suites`) y documentar el resultado.
-3. Solicitar autorización y publicar en el orden recomendado:
-   - Primero reglas de Firestore o variables nuevas si el código nuevo depende de ellas.
-   - Segundo Relay en Render (si hubo cambios en protocolo WebSocket).
-   - Tercero Cloudflare Workers (`npm run build` + `npx wrangler deploy`).
-   - Cuarto Blogger (solo si cambió `blogger/vel-contratacion-mercadopago.html`).
-
-### Rollback (volver a una versión anterior en caso de fallo grave)
-
-1. **En Cloudflare Workers:**
-   - Ir a **Workers & Pages → `vel-core-cloudflare-01` → Deployments**.
-   - Localizar la versión estable inmediata anterior y usar **Rollback to this deployment** para restaurar instantáneamente tanto `cloudflare/worker.ts` como los assets `./dist` de esa revisión.
-2. **En Render (Relay):**
-   - Ir a **Render Dashboard → Events / Deploys**, seleccionar el último despliegue estable y ejecutar **Rollback / Redeploy**.
-3. **En GitHub / código local:**
-   - Usar `git revert <commit>` sobre el commit problemático (evitando reescribir historia compartida sin coordinación) y documentar el incidente en `MODIFICACIONES_VEL.md`.
-4. **Cuidado especial con `IndexedDB` (`VelLocalDB`):**
-   - Un navegador que ya abrió `VelLocalDB` versión `5` **no** puede abrir retroactivamente la misma base pidiendo versión `4` (`VersionError`). Por eso nunca debe bajarse `VEL_DB_VERSION` en un rollback; cualquier ajuste debe mantener `VEL_DB_VERSION >= 5`.
+La meta de 500 suscriptores no está validada por el CI ni por la compilación.
