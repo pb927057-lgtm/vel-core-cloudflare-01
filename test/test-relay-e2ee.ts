@@ -364,15 +364,23 @@ async function runTests() {
     s.on('message', (raw) => {
       const m = JSON.parse(raw.toString());
       if (m.type === 'AUTH_CHALLENGE') {
-        s.send(
-          JSON.stringify({
+        const timestamp = Date.now();
+        void signChallengeInline(
+          (coreStorage.getIdentity() as any).privateSigningKey,
+          m.challenge,
+          coreLocal.deviceId,
+          timestamp
+        ).then((signatureBase64) => {
+          s.send(JSON.stringify({
             type: 'AUTH',
             deviceId: coreLocal.deviceId,
             role: 'CORE',
             firebaseIdToken: 'valid-token-attacker-uid',
-            timestamp: Date.now()
-          })
-        );
+            challenge: m.challenge,
+            signatureBase64,
+            timestamp
+          }));
+        });
       }
     });
     s.on('close', (code) => resolve(code === 4003));
@@ -561,15 +569,25 @@ async function runTests() {
     s.on('message', (raw) => {
       const m = JSON.parse(raw.toString());
       if (m.type === 'AUTH_CHALLENGE') {
-        s.send(
-          JSON.stringify({
+        const timestamp = Date.now();
+        void movStorage.getIdentity().then(async (record) => {
+          if (!record?.privateSigningKey) throw new Error('No existe la clave privada de firma del MÓVIL de prueba.');
+          const signatureBase64 = await signChallengeInline(
+            record.privateSigningKey,
+            m.challenge,
+            movLocal.deviceId,
+            timestamp
+          );
+          s.send(JSON.stringify({
             type: 'AUTH',
             deviceId: movLocal.deviceId,
             role: 'TERMINAL',
             firebaseIdToken: `valid-token-${movUid}`,
-            timestamp: Date.now()
-          })
-        );
+            challenge: m.challenge,
+            signatureBase64,
+            timestamp
+          }));
+        });
       }
     });
     s.on('close', (code) => resolve(code === 4003));
