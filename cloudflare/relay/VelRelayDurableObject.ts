@@ -346,7 +346,7 @@ export class VelRelayDurableObject {
 
       const subscriptionUid = String(device.subscriptionUid || '').trim();
       const expectedShard = pending.expectedSubscriptionShard || '';
-      const shardDigest = await crypto.subtle.digest('SHA-256', utf8(subscriptionUid));
+      const shardDigest = await crypto.subtle.digest('SHA-256', utf8(subscriptionUid).slice().buffer as ArrayBuffer);
       const actualShard = Array.from(new Uint8Array(shardDigest), (value) => value.toString(16).padStart(2, '0')).join('');
       if (!subscriptionUid || !expectedShard || actualShard !== expectedShard) {
         sendJson(socket, { type: 'AUTH_ERROR', error: 'SUBSCRIPTION_SHARD_MISMATCH' });
