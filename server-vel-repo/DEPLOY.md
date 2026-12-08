@@ -1,34 +1,45 @@
-# VEL 0.1 — Servidor Relay WebSocket (`server-vel`)
+# VEL 0.1 — Paquete standalone del servidor Relay
 
-Repositorio independiente del servidor Relay WebSocket (`relay-server.ts`) conectado a **Render**.
+Este directorio contiene la implementación del relay que ejecutan las pruebas actuales:
 
-## Arquitectura del Relay en VEL
-- Transporte directo de teléfono a teléfono en memoria RAM (sin guardar fotos, videos, notas ni archivos en la nube o en disco).
-- Verifica **Firebase ID Tokens** y consulta las colecciones de Firestore (`dispositivos`, `vinculaciones`, `autorizaciones` y `suscriptores/{uid}`).
-- Evalúa vigencia mensual de suscripciones en `suscriptores/{uid}`: bloquea temporalmente con `SUBSCRIPTION_EXPIRED` si la suscripción venció y reactiva automáticamente al renovar sin perder el emparejamiento ni las copias locales.
+- Servidor: `relay-server.ts`
+- Pruebas: `test-relay.ts`
+- Paquete: `package.json`
+- Node.js: versión 20 o superior
 
----
+## Configuración Render cuando Root Directory = `server-vel-repo`
 
-## Configuración en Render (Web Service)
-- **Build Command:** `npm install`
-- **Start Command:** `npm run relay:start` *(también funciona `npm start`)*
-- **Health Check Path:** `/health` *(responde HTTP `200` con JSON `{"status":"UP","firebaseAdminConfigured":...}`)*
+- Build Command: `npm install`
+- Start Command: `npm start` (equivalente a `npm run relay:start`)
+- Health Check Path: `/health`
 
----
+Si Render utiliza la raíz del repositorio como Root Directory, esta guía no aplica directamente: usar `npm install` y `npm run relay:start` desde la raíz, cuyo script inicia este mismo archivo.
 
-## Variables de entorno requeridas en Render
+## Variables de entorno
 
 | Variable | Obligatoria | Descripción |
 |---|---|---|
 | `FIREBASE_PROJECT_ID` | Sí | `proyecto-vel` |
-| `FIREBASE_SERVICE_ACCOUNT` | Sí | JSON completo (o en Base64) de la cuenta de servicio Firebase Admin SDK *(alternativamente `FIREBASE_CLIENT_EMAIL` y `FIREBASE_PRIVATE_KEY`)* |
-| `RELAY_ALLOWED_ORIGINS` | Recomendada | Orígenes HTTPS permitidos separados por coma (por defecto en Render admite `https://vel-core-cloudflare-01.pb927057.workers.dev`) |
-| `PORT` / `RELAY_PORT` | Automática / Opcional | Render inyecta `PORT` automáticamente |
+| `FIREBASE_SERVICE_ACCOUNT` | Sí | Credencial JSON o Base64 de Firebase Admin SDK |
+| `RELAY_ALLOWED_ORIGINS` | Según entorno | Lista separada por comas de orígenes HTTPS permitidos |
+| `PORT` | En Render | Puerto inyectado por la plataforma |
 
----
+No guardar credenciales reales en este directorio ni en GitHub. Las credenciales de Mercado Pago no pertenecen al proceso relay.
 
-## Comandos locales de verificación
-- Instalar dependencias: `npm install`
-- Verificar TypeScript: `npm run build`
-- Ejecutar pruebas del Relay: `npm test`
-- Iniciar servidor Relay: `npm run relay:start`
+## Pruebas locales
+
+Desde este directorio:
+
+```bash
+npm install
+npm run build
+npm test
+```
+
+## Verificación de producción
+
+Tras un despliegue autorizado, comprobar `/health`, `/api/relay-config` desde la PWA y completar una prueba real de conexión y transferencia entre CORE y MÓVIL.
+
+El repositorio no permite conocer la configuración efectiva del servicio Render. Confirmar en el Dashboard su Root Directory, comandos, variables, commit desplegado y política de Auto-Deploy antes de modificar o reiniciar el servicio.
+
+La implementación heredada `server-vel/relay-server.ts` es distinta; no sustituirla ni desplegarla por confusión con este paquete.
