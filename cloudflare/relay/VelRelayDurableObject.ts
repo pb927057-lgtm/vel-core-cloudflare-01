@@ -325,6 +325,11 @@ export class VelRelayDurableObject {
         peerDeviceId = role === 'CORE' ? activeLink.terminalDeviceId : activeLink.coreDeviceId;
         const peerCheck = await verifyPeerCommunicationAuthorization(store, peerDeviceId);
         peerDevice = peerCheck.device || null;
+        if (!peerCheck.authorized || !peerDevice || peerDevice.status === 'revoked') {
+          sendJson(socket, { type: 'AUTH_ERROR', error: 'PEER_DEVICE_NOT_AUTHORIZED' });
+          socket.close(4003, 'Peer device authorization failed');
+          return;
+        }
         const pairStatus = await verifyPairSubscriptionAccess(
           store,
           {
@@ -336,6 +341,15 @@ export class VelRelayDurableObject {
           new Date(now)
         );
         subscriptionStatus = pairStatus.subscriptionStatus as unknown as Record<string, unknown>;
+        if (!pairStatus.ok) {
+          sendJson(socket, {
+            type: 'AUTH_ERROR',
+            error: pairStatus.code || 'SUBSCRIPTION_ACCESS_DENIED',
+            message: pairStatus.reason || 'No se pudo validar la suscripción de ambos dispositivos.'
+          });
+          socket.close(4003, 'Subscription access denied');
+          return;
+        }
       } else {
         subscriptionStatus = await resolveLiveSubscriptionStatus(
           store,
