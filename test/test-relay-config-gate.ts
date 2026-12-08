@@ -1,4 +1,5 @@
 import {
+  OFFICIAL_PRODUCTION_RELAY_WSS_URL,
   resolveRelayConfigResponse
 } from '../src/services/relayClient';
 import type { RelayServerConfigResponse } from '../src/contracts/velContracts';
