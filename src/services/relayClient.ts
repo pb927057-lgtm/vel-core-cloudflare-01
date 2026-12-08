@@ -217,8 +217,8 @@ export class VelRelayClient implements RelayClientContract {
 
   private peerConnection: RTCPeerConnection | null = null;
   private peerDataChannel: RTCDataChannel | null = null;
-  private peerNegotiationInProgress = false;
-  private peerSignalQueue: Record<string, any>[] = [];
+  private pendingIceCandidates: RTCIceCandidateInit[] = [];
+  private peerSignalProcessing: Promise<void> = Promise.resolve();
 
   private stateListeners = new Set<(state: RelayConnectionState) => void>();
   private snapshotListeners = new Set<(snapshot: RelayClientSnapshot) => void>();
@@ -350,8 +350,7 @@ export class VelRelayClient implements RelayClientContract {
   }
 
   private closePeerConnection(): void {
-    this.peerNegotiationInProgress = false;
-    this.peerSignalQueue = [];
+    this.pendingIceCandidates = [];
     if (this.peerDataChannel) {
       try { this.peerDataChannel.close(); } catch {}
       this.peerDataChannel = null;
@@ -397,7 +396,7 @@ export class VelRelayClient implements RelayClientContract {
 
   private async ensurePeerConnection(createOffer: boolean): Promise<RTCPeerConnection | null> {
     if (!this.hasWebRtcSupport()) return null;
-    if (this.peerConnection && this.peerConnection.connectionState !== 'closed') return this.peerConnection;
+    if (this.peerConnection && !['closed', 'failed'].includes(this.peerConnection.connectionState)) return this.peerConnection;
     const identity = this.currentIdentity;
     if (this.state !== 'LINKED' || !identity?.pairedPeerDeviceId || !identity.activeLinkId) return null;
 
@@ -422,7 +421,6 @@ export class VelRelayClient implements RelayClientContract {
     if (createOffer) {
       const channel = pc.createDataChannel('vel-transfer', { ordered: true });
       this.attachPeerDataChannel(channel);
-      this.peerNegotiationInProgress = true;
       try {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -435,7 +433,7 @@ export class VelRelayClient implements RelayClientContract {
         this.emit();
         return null;
       } finally {
-        this.peerNegotiationInProgress = false;
+        // La negociación continúa con los candidatos ICE enviados por señalización.
       }
     }
     return pc;
@@ -454,21 +452,30 @@ export class VelRelayClient implements RelayClientContract {
 
     const signal = message.signal as Record<string, any>;
     let pc = this.peerConnection;
-    if (signal.kind === 'offer' && (!pc || pc.connectionState === 'closed')) {
-      pc = await this.ensurePeerConnection(false) || undefined;
+    if (signal.kind === 'offer' || signal.kind === 'ice') {
+      if (!pc || ['closed', 'failed'].includes(pc.connectionState)) {
+        pc = await this.ensurePeerConnection(false) || undefined;
+      }
     }
     if (!pc) return;
 
     try {
       if (signal.kind === 'offer' && signal.description) {
         await pc.setRemoteDescription(signal.description);
+        for (const candidate of this.pendingIceCandidates.splice(0)) {
+          await pc.addIceCandidate(candidate);
+        }
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         this.sendPeerSignal({ kind: 'answer', description: pc.localDescription });
       } else if (signal.kind === 'answer' && signal.description) {
         await pc.setRemoteDescription(signal.description);
+        for (const candidate of this.pendingIceCandidates.splice(0)) {
+          await pc.addIceCandidate(candidate);
+        }
       } else if (signal.kind === 'ice' && signal.candidate) {
-        await pc.addIceCandidate(signal.candidate);
+        if (pc.remoteDescription) await pc.addIceCandidate(signal.candidate);
+        else this.pendingIceCandidates.push(signal.candidate);
       }
     } catch (error: any) {
       this.lastError = error?.message || 'No se pudo negociar el canal directo.';
@@ -1148,7 +1155,12 @@ export class VelRelayClient implements RelayClientContract {
         return;
 
       case 'PEER_SIGNAL':
-        await this.handlePeerSignal(msg);
+        this.peerSignalProcessing = this.peerSignalProcessing
+          .then(() => this.handlePeerSignal(msg))
+          .catch((error: any) => {
+            this.lastError = error?.message || 'Error procesando señalización WebRTC.';
+            this.emit();
+          });
         return;
 
       case 'P2P_ACK': {
@@ -1842,6 +1854,10 @@ export class VelRelayClient implements RelayClientContract {
     this.revocationStatus = 'NONE';
     this.revocationDetail = null;
     this.setState('LINKED');
+    if (this.hasWebRtcSupport() && this.currentIdentity?.deviceId && this.currentIdentity.pairedPeerDeviceId &&
+      this.currentIdentity.deviceId < this.currentIdentity.pairedPeerDeviceId) {
+      void this.ensurePeerConnection(true);
+    }
   }
 
   /**
