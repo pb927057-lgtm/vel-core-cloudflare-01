@@ -1,6 +1,6 @@
 # VEL 0.1 — Render Relay retirado de la arquitectura activa
 
-<badge>LEGADO — NO UTILIZAR PARA NUEVAS INSTALACIONES</badge>
+**LEGADO — NO UTILIZAR PARA NUEVAS INSTALACIONES**
 
 Desde la integración del relay nativo Cloudflare y WebRTC (PR #18), Render dejó de formar parte de la arquitectura prevista para VEL.
 
