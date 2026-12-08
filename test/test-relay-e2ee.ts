@@ -14,7 +14,7 @@ import {
 import { VelStorageAdapter } from '../src/db/db';
 import { bindCommercialAccountToDevice, setupNewDeviceIdentity } from '../src/services/deviceIdentityService';
 import { VelRelayClient } from '../src/services/relayClient';
-import { VelRelayServer } from '../server-vel/relay-server';
+import { VelRelayServer } from '../server-vel-repo/relay-server';
 import { handleRegisterDevice } from '../functions/api/register-device';
 import { handleDeviceSession } from '../functions/api/device-session';
 import { handlePairingConfirm } from '../functions/api/pairing-confirm';
@@ -359,20 +359,49 @@ async function runTests() {
   });
   assert(legacyPathReject, 'Ruta heredada sin autenticación /ws/{deviceId} es rechazada (4001)');
 
+  const missingSignatureReject = await new Promise<boolean>((resolve) => {
+    const s = new WebSocket(wssUrl);
+    s.on('message', (raw) => {
+      const m = JSON.parse(raw.toString());
+      if (m.type === 'AUTH_CHALLENGE') {
+        s.send(JSON.stringify({
+          type: 'AUTH',
+          deviceId: coreLocal.deviceId,
+          role: 'CORE',
+          firebaseIdToken: `valid-token-${coreUid}`,
+          challenge: m.challenge,
+          timestamp: Date.now()
+        }));
+      }
+    });
+    s.on('close', (code) => resolve(code === 4001));
+  });
+  assert(missingSignatureReject, 'Rechaza autenticación sin firma ECDSA del dispositivo (4001)');
+
   const spoofUidReject = await new Promise<boolean>((resolve) => {
     const s = new WebSocket(wssUrl);
     s.on('message', (raw) => {
       const m = JSON.parse(raw.toString());
       if (m.type === 'AUTH_CHALLENGE') {
-        s.send(
-          JSON.stringify({
+        const timestamp = Date.now();
+        void coreStorage.getIdentity().then(async (record) => {
+          if (!record?.privateSigningKey) throw new Error('No existe la clave privada de firma del CORE de prueba.');
+          const signatureBase64 = await signChallengeInline(
+            record.privateSigningKey,
+            m.challenge,
+            coreLocal.deviceId,
+            timestamp
+          );
+          s.send(JSON.stringify({
             type: 'AUTH',
             deviceId: coreLocal.deviceId,
             role: 'CORE',
             firebaseIdToken: 'valid-token-attacker-uid',
-            timestamp: Date.now()
-          })
-        );
+            challenge: m.challenge,
+            signatureBase64,
+            timestamp
+          }));
+        });
       }
     });
     s.on('close', (code) => resolve(code === 4003));
@@ -402,7 +431,7 @@ async function runTests() {
     });
     s.on('close', (code) => resolve(code === 4001));
   });
-  assert(badSigReject, 'Si un cliente envía firma ECDSA opcional alterada, también se rechaza (4001)');
+  assert(badSigReject, 'Rechaza una firma ECDSA alterada aunque incluya el desafío correcto (4001)');
 
   console.log('\n--- 2. Conexión directa y emparejamiento 1-paso (código de 6 dígitos) ---');
   const coreClient = new VelRelayClient({
@@ -472,7 +501,10 @@ async function runTests() {
     s.on('open', () => {
       s.send(JSON.stringify({ type: 'PAIRING_CLAIM', code: offerSession!.code, claimerDeviceId: 'VEL-MOV-ZZZZZZZZZZZZ' }));
     });
-    setTimeout(() => s.close(), 1000);
+    setTimeout(() => {
+      try { s.close(); } catch {}
+      resolve(false);
+    }, 1000);
   });
   assert(reuseRejected, 'Código ya utilizado no puede reutilizarse');
 
@@ -490,9 +522,11 @@ async function runTests() {
     }
   });
 
-  const ackReceived = new Promise<boolean>((resolve) => {
+  const ackReceived = new Promise<boolean>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Timeout esperando ACK de transferencia directa')), 5000);
     movClient.setDataHandler((msg) => {
       if (msg.payload.kind === 'item_ack' && msg.payload.itemId === 'ITEM-TEST-1' && msg.payload.ok) {
+        clearTimeout(timeout);
         resolve(true);
       }
     });
@@ -561,15 +595,25 @@ async function runTests() {
     s.on('message', (raw) => {
       const m = JSON.parse(raw.toString());
       if (m.type === 'AUTH_CHALLENGE') {
-        s.send(
-          JSON.stringify({
+        const timestamp = Date.now();
+        void movStorage.getIdentity().then(async (record) => {
+          if (!record?.privateSigningKey) throw new Error('No existe la clave privada de firma del MÓVIL de prueba.');
+          const signatureBase64 = await signChallengeInline(
+            record.privateSigningKey,
+            m.challenge,
+            movLocal.deviceId,
+            timestamp
+          );
+          s.send(JSON.stringify({
             type: 'AUTH',
             deviceId: movLocal.deviceId,
             role: 'TERMINAL',
             firebaseIdToken: `valid-token-${movUid}`,
-            timestamp: Date.now()
-          })
-        );
+            challenge: m.challenge,
+            signatureBase64,
+            timestamp
+          }));
+        });
       }
     });
     s.on('close', (code) => resolve(code === 4003));

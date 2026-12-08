@@ -14,7 +14,8 @@ import {
 } from '../server-vel-repo/shared/deviceAuthService';
 import {
   generateDeviceCryptoMaterial,
-  generateRandomDeviceId
+  generateRandomDeviceId,
+  signTechnicalChallenge
 } from '../src/crypto/deviceCrypto';
 
 function withTimeout<T>(promise: Promise<T>, ms: number, errorMsg: string): Promise<T> {
@@ -116,6 +117,8 @@ function createMemoryDeviceStore() {
   };
 }
 
+const signingKeysByDeviceId = new Map<string, CryptoKey>();
+
 async function authenticateDirectSocket(
   serverUrl: string,
   device: DeviceRecord,
@@ -129,16 +132,27 @@ async function authenticateDirectSocket(
       ws.on('message', (raw) => {
         const msg = JSON.parse(raw.toString());
         if (msg.type === 'AUTH_CHALLENGE') {
-          ws.send(
-            JSON.stringify({
-              type: 'AUTH',
-              deviceId: device.deviceId,
-              role: device.role,
-              pairedCoreId: pairedCoreId ?? null,
-              firebaseIdToken: token,
-              timestamp: Date.now()
-            })
-          );
+          const privateKey = signingKeysByDeviceId.get(device.deviceId);
+          if (!privateKey) {
+            reject(new Error(`No hay clave privada de prueba para ${device.deviceId}`));
+            return;
+          }
+          const timestamp = Date.now();
+          const canonical = `VEL-RELAY-AUTH-v1|${msg.challenge}|${device.deviceId}|${timestamp}`;
+          void signTechnicalChallenge(privateKey, canonical).then((signatureBase64) => {
+            ws.send(
+              JSON.stringify({
+                type: 'AUTH',
+                deviceId: device.deviceId,
+                role: device.role,
+                pairedCoreId: pairedCoreId ?? null,
+                firebaseIdToken: token,
+                challenge: msg.challenge,
+                signatureBase64,
+                timestamp
+              })
+            );
+          }).catch(reject);
         } else if (msg.type === 'AUTH_SUCCESS') {
           resolve();
         } else if (msg.type === 'AUTH_ERROR') {
@@ -195,6 +209,8 @@ async function runAllRelayTests() {
 
   const coreMat = await generateDeviceCryptoMaterial('CORE');
   const termMat = await generateDeviceCryptoMaterial('TERMINAL');
+  signingKeysByDeviceId.set(coreMat.deviceId, coreMat.signingKeyPair.privateKey);
+  signingKeysByDeviceId.set(termMat.deviceId, termMat.signingKeyPair.privateKey);
   const nowIso = new Date().toISOString();
 
   const coreRec: DeviceRecord = {
@@ -443,23 +459,38 @@ async function runAllRelayTests() {
       heartbeatIntervalMs: 60_000
     });
     const port2 = await server2.start();
-    const blockedAfterRestart = await new Promise<boolean>((resolve) => {
+    const blockedAfterRestart = await new Promise<boolean>((resolve, reject) => {
       const s = new WebSocket(`ws://127.0.0.1:${port2}`, { headers: validHeaders });
       s.on('message', (raw) => {
         const m = JSON.parse(raw.toString());
         if (m.type === 'AUTH_CHALLENGE') {
-          s.send(
-            JSON.stringify({
+          const privateKey = signingKeysByDeviceId.get(termRec.deviceId);
+          if (!privateKey) {
+            reject(new Error('No hay clave privada de prueba para el terminal revocado.'));
+            s.close();
+            return;
+          }
+          const timestamp = Date.now();
+          const canonical = `VEL-RELAY-AUTH-v1|${m.challenge}|${termRec.deviceId}|${timestamp}`;
+          void signTechnicalChallenge(privateKey, canonical).then((signatureBase64) => {
+            s.send(JSON.stringify({
               type: 'AUTH',
               deviceId: termRec.deviceId,
               role: 'TERMINAL',
               firebaseIdToken: 'tok-uid-term-1',
-              timestamp: Date.now()
-            })
-          );
+              challenge: m.challenge,
+              signatureBase64,
+              timestamp
+            }));
+          }).catch(reject);
+        } else if (m.type === 'AUTH_ERROR' && m.error === 'DEVICE_REVOKED') {
+          // El servidor puede enviar el error antes de cerrar el socket.
+          resolve(true);
+          s.close();
         }
       });
-      s.on('close', (c) => resolve(c === 4003));
+      s.on('close', (code) => resolve(code === 4003));
+      s.on('error', reject);
     });
     if (!blockedAfterRestart) throw new Error('Terminal revocado no fue bloqueado tras reinicio');
     await server2.stop();
@@ -480,6 +511,8 @@ async function runAllRelayTests() {
 
     const coreSubMat = await generateDeviceCryptoMaterial('CORE');
     const termSubMat = await generateDeviceCryptoMaterial('TERMINAL');
+    signingKeysByDeviceId.set(coreSubMat.deviceId, coreSubMat.signingKeyPair.privateKey);
+    signingKeysByDeviceId.set(termSubMat.deviceId, termSubMat.signingKeyPair.privateKey);
     const linkSubId = 'LNK-SUB-TEST-01';
     const subNowIso = new Date().toISOString();
 
@@ -687,6 +720,7 @@ async function runPairingConcurrencyTests(
 
   const makeDevice = async (role: 'CORE' | 'TERMINAL', authUid: string, subUid: string): Promise<DeviceRecord> => {
     const mat = await generateDeviceCryptoMaterial(role);
+    signingKeysByDeviceId.set(mat.deviceId, mat.signingKeyPair.privateKey);
     const ts = new Date().toISOString();
     return {
       deviceId: mat.deviceId,
