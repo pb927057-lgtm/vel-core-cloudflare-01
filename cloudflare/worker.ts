@@ -57,18 +57,12 @@ function normalizeApiPath(pathname: string): string {
   return pathname;
 }
 
-function toCloudflareEnv(env: VelWorkerEnv): CloudflareEnv {
-  const stringEnv: CloudflareEnv = {};
-  if (!env || typeof env !== 'object') {
-    return stringEnv;
-  }
-
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value === 'string') {
-      stringEnv[key] = value;
-    }
-  }
-  return stringEnv;
+/**
+ * Preserve the original Cloudflare runtime environment.
+ * Filtering to strings silently discards D1 and other service bindings.
+ */
+export function toCloudflareEnv(env: VelWorkerEnv): CloudflareEnv {
+  return (env || {}) as unknown as CloudflareEnv;
 }
 
 export default {
