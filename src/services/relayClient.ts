@@ -134,6 +134,15 @@ export function isProductionRelayUrl(wssUrl?: string | null): boolean {
   return normalized === OFFICIAL_PRODUCTION_RELAY_WSS_URL;
 }
 
+export function isCloudflareRelayUrl(wssUrl?: string | null): boolean {
+  try {
+    const hostname = new URL(String(wssUrl || '')).hostname.toLowerCase();
+    return hostname === 'vel-core-cloudflare-01.pb927057.workers.dev' || hostname.endsWith('.workers.dev');
+  } catch {
+    return false;
+  }
+}
+
 export function generateNumericPairingCode(): string {
   const bytes = new Uint8Array(6);
   if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
@@ -1929,6 +1938,15 @@ export class VelRelayClient implements RelayClientContract {
         operationId,
         reason: 'NOT_PAIRED',
         error: 'Los teléfonos aún no están conectados.'
+      };
+    }
+
+    if (isCloudflareRelayUrl(this.wssUrl) && !this.hasWebRtcSupport()) {
+      return {
+        routed: false,
+        operationId,
+        reason: 'WEBRTC_UNSUPPORTED',
+        error: 'Este navegador no admite WebRTC. VEL no enviará el contenido a Cloudflare como alternativa.'
       };
     }
 
