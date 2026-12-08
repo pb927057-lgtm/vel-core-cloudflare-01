@@ -3,6 +3,7 @@ import {
   createFirestoreRestDeviceStore,
   revokeDeviceAuthorizationAtomic,
   verifyPeerCommunicationAuthorization,
+  type DeviceTransactionContext,
   type DeviceTransactionStore
 } from '../shared/deviceAuthService';
 import {
@@ -500,6 +501,62 @@ export class VelRelayDurableObject {
     else await this.state.storage.clearAlarm();
   }
 
+  private async confirmPairingOfferAtomic(
+    store: DeviceTransactionStore,
+    offer: PairingOffer,
+    terminal: SocketAttachment,
+    isStillValid: () => boolean
+  ) {
+    return store.runTransaction(async (ctx) => {
+      if (!isStillValid()) {
+        return {
+          ok: false as const,
+          statusCode: 409,
+          code: 'OFFER_NO_LONGER_VALID',
+          reason: 'La oferta de emparejamiento ya no está vigente.'
+        };
+      }
+
+      class OfferNoLongerValidAbort extends Error {}
+      const ensureOfferValid = () => {
+        if (!isStillValid()) throw new OfferNoLongerValidAbort();
+      };
+      const guardedContext: DeviceTransactionContext = {
+        ...ctx,
+        createDevice: (record) => { ensureOfferValid(); return ctx.createDevice(record); },
+        updateDevice: (deviceId, patch) => { ensureOfferValid(); return ctx.updateDevice(deviceId, patch); },
+        createLink: ctx.createLink ? (record) => { ensureOfferValid(); return ctx.createLink!(record); } : undefined,
+        updateLink: ctx.updateLink ? (linkId, patch) => { ensureOfferValid(); return ctx.updateLink!(linkId, patch); } : undefined,
+        createAuthorization: ctx.createAuthorization ? (record) => { ensureOfferValid(); return ctx.createAuthorization!(record); } : undefined,
+        updateAuthorization: ctx.updateAuthorization ? (authorizationId, patch) => { ensureOfferValid(); return ctx.updateAuthorization!(authorizationId, patch); } : undefined
+      };
+      const guardedStore: DeviceTransactionStore = {
+        ...store,
+        runTransaction: async <T>(fn: (inner: DeviceTransactionContext) => Promise<T>): Promise<T> => fn(guardedContext)
+      };
+      try {
+        return await confirmDevicePairingAtomic(guardedStore, offer.coreAuthUid, {
+          linkId: offer.linkId,
+          coreDeviceId: offer.coreDeviceId,
+          terminalDeviceId: terminal.deviceId || '',
+          corePublicKeySpkiBase64: offer.corePublicKeySpkiBase64,
+          terminalPublicKeySpkiBase64: terminal.publicKeySpkiBase64,
+          sasVerified: true
+        }, new Date());
+      } catch (error) {
+        if (error instanceof OfferNoLongerValidAbort) {
+          return {
+            ok: false as const,
+            statusCode: 409,
+            code: 'OFFER_NO_LONGER_VALID',
+            reason: 'La oferta dejó de estar vigente antes de confirmar el vínculo.'
+          };
+        }
+        throw error;
+      }
+    });
+  }
+
   private async handlePairingOffer(socket: DurableSocket, sender: SocketAttachment, message: Record<string, any>): Promise<void> {
     const code = String(message.code || '').trim().toUpperCase();
     if (sender.role !== 'CORE' || !sender.deviceId || !sender.authUid) {
@@ -616,14 +673,17 @@ export class VelRelayDurableObject {
       }
       offer.status = 'CONFIRMING';
       await this.savePairingOffer(offer);
-      const outcome = await confirmDevicePairingAtomic(store, offer.coreAuthUid, {
-        linkId: offer.linkId,
-        coreDeviceId: offer.coreDeviceId,
-        terminalDeviceId: sender.deviceId,
-        corePublicKeySpkiBase64: offer.corePublicKeySpkiBase64,
-        terminalPublicKeySpkiBase64: sender.publicKeySpkiBase64,
-        sasVerified: true
-      }, new Date());
+      const outcome = await this.confirmPairingOfferAtomic(
+        store,
+        offer,
+        sender,
+        () =>
+          this.pairingOffers.get(code) === offer &&
+          offer.status === 'CONFIRMING' &&
+          Date.now() <= offer.expiresAt &&
+          this.findDeviceSocket(offer.coreDeviceId) === coreSocket &&
+          this.findDeviceSocket(sender.deviceId || '') === socket
+      );
       const stillConnected = this.findDeviceSocket(offer.coreDeviceId) === coreSocket && this.findDeviceSocket(sender.deviceId) === socket;
       if (!outcome.ok || !outcome.link || !outcome.authorization || !stillConnected) {
         await this.deletePairingOffer(code);
