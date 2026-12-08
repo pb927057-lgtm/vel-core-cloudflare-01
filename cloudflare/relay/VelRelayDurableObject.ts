@@ -772,20 +772,20 @@ export class VelRelayDurableObject {
       // Actualizar y notificar a los sockets que sigan activos; el que esté offline
       // recuperará el vínculo al autenticarse de nuevo contra Firestore.
       await this.deletePairingOffer(code);
-      const currentCoreSocket = this.findDeviceSocket(offer.coreDeviceId);
-      const currentTerminalSocket = this.findDeviceSocket(sender.deviceId);
-      const peerOnline = Boolean(currentCoreSocket && currentTerminalSocket);
-      if (currentCoreSocket) {
-        const attachment = currentCoreSocket.deserializeAttachment() as SocketAttachment;
-        currentCoreSocket.serializeAttachment({
+      const activeCoreSocket = this.findDeviceSocket(offer.coreDeviceId);
+      const activeTerminalSocket = this.findDeviceSocket(sender.deviceId);
+      const peerOnline = Boolean(activeCoreSocket && activeTerminalSocket);
+      if (activeCoreSocket) {
+        const attachment = activeCoreSocket.deserializeAttachment() as SocketAttachment;
+        activeCoreSocket.serializeAttachment({
           ...attachment,
           peerDeviceId: sender.deviceId,
           linkId: outcome.link.linkId
         } satisfies SocketAttachment);
       }
-      if (currentTerminalSocket) {
-        const attachment = currentTerminalSocket.deserializeAttachment() as SocketAttachment;
-        currentTerminalSocket.serializeAttachment({
+      if (activeTerminalSocket) {
+        const attachment = activeTerminalSocket.deserializeAttachment() as SocketAttachment;
+        activeTerminalSocket.serializeAttachment({
           ...attachment,
           peerDeviceId: offer.coreDeviceId,
           linkId: outcome.link.linkId
@@ -800,21 +800,21 @@ export class VelRelayDurableObject {
         peerOnline,
         timestamp: Date.now()
       };
-      if (currentCoreSocket) sendJson(currentCoreSocket, confirmed);
-      if (currentTerminalSocket) sendJson(currentTerminalSocket, confirmed);
-      if (currentCoreSocket) {
-        sendJson(currentCoreSocket, {
+      if (activeCoreSocket) sendJson(activeCoreSocket, confirmed);
+      if (activeTerminalSocket) sendJson(activeTerminalSocket, confirmed);
+      if (activeCoreSocket) {
+        sendJson(activeCoreSocket, {
           type: 'PEER_STATUS',
           peerDeviceId: sender.deviceId,
-          online: Boolean(currentTerminalSocket),
+          online: Boolean(activeTerminalSocket),
           timestamp: Date.now()
         });
       }
-      if (currentTerminalSocket) {
-        sendJson(currentTerminalSocket, {
+      if (activeTerminalSocket) {
+        sendJson(activeTerminalSocket, {
           type: 'PEER_STATUS',
           peerDeviceId: offer.coreDeviceId,
-          online: Boolean(currentCoreSocket),
+          online: Boolean(activeCoreSocket),
           timestamp: Date.now()
         });
       }
