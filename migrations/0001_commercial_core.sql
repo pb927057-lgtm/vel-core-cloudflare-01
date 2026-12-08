@@ -1,6 +1,6 @@
 -- VEL 0.1 - Esquema comercial inicial para Cloudflare D1.
--- Esta migración solo crea estructura. No copia datos, no cambia Firebase,
--- no habilita D1 en producción y no modifica la integración de Mercado Pago.
+-- Solo estructura. No copia datos ni cambia Firebase, Mercado Pago o producción.
+-- El UID de Firebase Auth se conserva como clave de identidad.
 
 PRAGMA foreign_keys = ON;
 
@@ -33,13 +33,11 @@ CREATE TABLE IF NOT EXISTS vel_subscribers (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_vel_subscribers_status
-  ON vel_subscribers(status);
-CREATE INDEX IF NOT EXISTS idx_vel_subscribers_expiration
-  ON vel_subscribers(vence_el);
-CREATE INDEX IF NOT EXISTS idx_vel_subscribers_mp_preapproval
-  ON vel_subscribers(mp_preapproval_id);
+CREATE INDEX IF NOT EXISTS idx_vel_subscribers_status ON vel_subscribers(status);
+CREATE INDEX IF NOT EXISTS idx_vel_subscribers_expiration ON vel_subscribers(vence_el);
+CREATE INDEX IF NOT EXISTS idx_vel_subscribers_mp_preapproval ON vel_subscribers(mp_preapproval_id);
 
+-- Solo preferencias Checkout Pro manuales. Preapproval histórico no crea estas preferencias.
 CREATE TABLE IF NOT EXISTS payment_preferences (
   preference_id TEXT PRIMARY KEY NOT NULL,
   uid TEXT NOT NULL,
@@ -52,12 +50,10 @@ CREATE TABLE IF NOT EXISTS payment_preferences (
   payment_id TEXT,
   updated_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_payment_preferences_uid ON payment_preferences(uid);
+CREATE INDEX IF NOT EXISTS idx_payment_preferences_status ON payment_preferences(status);
 
-CREATE INDEX IF NOT EXISTS idx_payment_preferences_uid
-  ON payment_preferences(uid);
-CREATE INDEX IF NOT EXISTS idx_payment_preferences_status
-  ON payment_preferences(status);
-
+-- payment_id es la clave de idempotencia del webhook Checkout Pro.
 CREATE TABLE IF NOT EXISTS processed_payments (
   payment_id TEXT PRIMARY KEY NOT NULL,
   uid TEXT NOT NULL,
@@ -79,13 +75,9 @@ CREATE TABLE IF NOT EXISTS processed_payments (
   new_vence_el TEXT NOT NULL,
   processed_at TEXT NOT NULL
 );
-
-CREATE INDEX IF NOT EXISTS idx_processed_payments_uid
-  ON processed_payments(uid);
-CREATE INDEX IF NOT EXISTS idx_processed_payments_preference
-  ON processed_payments(preference_id);
-CREATE INDEX IF NOT EXISTS idx_processed_payments_date
-  ON processed_payments(date_approved);
+CREATE INDEX IF NOT EXISTS idx_processed_payments_uid ON processed_payments(uid);
+CREATE INDEX IF NOT EXISTS idx_processed_payments_preference ON processed_payments(preference_id);
+CREATE INDEX IF NOT EXISTS idx_processed_payments_date ON processed_payments(date_approved);
 
 CREATE TABLE IF NOT EXISTS commercial_pricing (
   singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
@@ -96,7 +88,6 @@ CREATE TABLE IF NOT EXISTS commercial_pricing (
   updated_by TEXT,
   change_reason TEXT
 );
-
 CREATE TABLE IF NOT EXISTS commercial_pricing_history (
   id TEXT PRIMARY KEY NOT NULL,
   amount REAL NOT NULL CHECK (amount > 0),
@@ -108,15 +99,18 @@ CREATE TABLE IF NOT EXISTS commercial_pricing_history (
   timestamp TEXT NOT NULL
 );
 
+-- Firestore: suscriptores/{uid}/historial_contratos/{version}.
 CREATE TABLE IF NOT EXISTS contract_acceptances (
   uid TEXT NOT NULL,
   contract_version TEXT NOT NULL,
   contract_url TEXT NOT NULL,
+  accepted INTEGER NOT NULL DEFAULT 1 CHECK (accepted IN (0,1)),
   accepted_at TEXT NOT NULL,
   acceptance_method TEXT,
   PRIMARY KEY (uid, contract_version)
 );
 
+-- Incluye eventos del webhook histórico Preapproval (Firestore: webhook_events/{eventId}).
 CREATE TABLE IF NOT EXISTS payment_webhook_events (
   event_id TEXT PRIMARY KEY NOT NULL,
   received_at TEXT NOT NULL,
@@ -127,6 +121,4 @@ CREATE TABLE IF NOT EXISTS payment_webhook_events (
   resolved_status TEXT,
   external_reference TEXT
 );
-
-CREATE INDEX IF NOT EXISTS idx_payment_webhook_events_resource
-  ON payment_webhook_events(resource_id);
+CREATE INDEX IF NOT EXISTS idx_payment_webhook_events_resource ON payment_webhook_events(resource_id);
