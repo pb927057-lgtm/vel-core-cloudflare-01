@@ -143,6 +143,43 @@ export function isCloudflareRelayUrl(wssUrl?: string | null): boolean {
   }
 }
 
+/**
+ * Resuelve la respuesta explícita del endpoint de configuración del relay.
+ * Una desactivación comunicada por Cloudflare siempre prevalece sobre el fallback local.
+ */
+export function resolveRelayConfigResponse(
+  data: RelayServerConfigResponse,
+  fallback: RelayServerConfigResponse,
+  isPreview: boolean
+): RelayServerConfigResponse {
+  if (!data.configured) {
+    return {
+      configured: false,
+      wssUrl: null,
+      source: data.source || 'none',
+      message: data.message || 'El relay de VEL no está habilitado en este entorno.'
+    };
+  }
+
+  const cleanWssUrl = String(data.wssUrl || '').trim().replace(/\\/+$/, '');
+  if (!cleanWssUrl) return fallback;
+
+  if (isPreview && isProductionRelayUrl(cleanWssUrl)) {
+    return {
+      configured: false,
+      wssUrl: null,
+      source: 'none',
+      message: PREVIEW_RELAY_DISABLED_NOTICE
+    };
+  }
+
+  return {
+    configured: true,
+    wssUrl: cleanWssUrl,
+    source: data.source || 'none'
+  };
+}
+
 async function createSubscriptionShard(subscriptionUid: string): Promise<string> {
   const bytes = new TextEncoder().encode(subscriptionUid);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
