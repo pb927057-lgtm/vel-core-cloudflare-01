@@ -511,6 +511,8 @@ async function runAllRelayTests() {
 
     const coreSubMat = await generateDeviceCryptoMaterial('CORE');
     const termSubMat = await generateDeviceCryptoMaterial('TERMINAL');
+    signingKeysByDeviceId.set(coreSubMat.deviceId, coreSubMat.signingKeyPair.privateKey);
+    signingKeysByDeviceId.set(termSubMat.deviceId, termSubMat.signingKeyPair.privateKey);
     const linkSubId = 'LNK-SUB-TEST-01';
     const subNowIso = new Date().toISOString();
 
@@ -718,6 +720,7 @@ async function runPairingConcurrencyTests(
 
   const makeDevice = async (role: 'CORE' | 'TERMINAL', authUid: string, subUid: string): Promise<DeviceRecord> => {
     const mat = await generateDeviceCryptoMaterial(role);
+    signingKeysByDeviceId.set(mat.deviceId, mat.signingKeyPair.privateKey);
     const ts = new Date().toISOString();
     return {
       deviceId: mat.deviceId,
