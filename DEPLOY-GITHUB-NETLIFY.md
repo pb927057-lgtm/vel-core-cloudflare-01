@@ -1,3 +1,9 @@
+> **DOCUMENTO HISTÓRICO — NO USAR PARA DESPLEGAR LA VERSIÓN ACTUAL.**
+>
+> VEL 0.1 ya no utiliza Netlify ni el relay de Render como arquitectura activa. La publicación vigente es Cloudflare Worker `vel-core-cloudflare-01` con Durable Objects para señalización y WebRTC DataChannel para transferencia directa. Consulta [la guía vigente de Cloudflare](./SERVICIOS_EXTERNOS/CLOUDFLARE_WORKERS.md) y [la guía de despliegue actual](./DESPLIEGUE/GUIA_DE_DESPLIEGUE_VEL.md).
+>
+> Las instrucciones siguientes se conservan solo como registro de una etapa anterior. No configures URLs WSS de Render, variables heredadas ni publiques código actual en Netlify.
+
 # VEL 0.1 — Guía de Publicación vía GitHub → Netlify (`legendary-pasca-bf280b.netlify.app`)
 
 Esta guía está pensada para subir el proyecto completo desde **cualquier navegador** (incluida una PC antigua con Windows 7, sin instalar Node.js ni usar terminal) a un **repositorio privado de GitHub** y conectarlo con tu sitio actual de Netlify.
