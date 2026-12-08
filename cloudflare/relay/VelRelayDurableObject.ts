@@ -40,6 +40,7 @@ interface DurableStorage {
 interface HibernatingWebSocket {
   acceptWebSocket(socket: DurableSocket): void;
   getWebSockets(tag?: string): DurableSocket[];
+  setWebSocketAutoResponse?(pair: unknown): void;
   storage: DurableStorage;
 }
 
@@ -61,6 +62,7 @@ interface SocketAttachment {
   fingerprint?: string;
   publicKeySpkiBase64?: string;
   subscriptionUid?: string | null;
+  expectedSubscriptionShard?: string;
 }
 
 interface PairingOffer {
@@ -144,6 +146,15 @@ export class VelRelayDurableObject {
       });
     }
 
+    const shard = new URL(request.url).searchParams.get('shard') || '';
+    if (!/^[a-f0-9]{64}$/i.test(shard)) {
+      return jsonResponse(400, {
+        success: false,
+        error: 'Se requiere un identificador de cuenta válido para distribuir la conexión.',
+        code: 'SUBSCRIPTION_SHARD_REQUIRED'
+      }, { 'Cache-Control': 'no-store' });
+    }
+
     const origin = request.headers.get('Origin');
     if (origin) {
       let parsedOrigin: URL;
@@ -165,11 +176,18 @@ export class VelRelayDurableObject {
     const challenge = Array.from(challengeBytes, (b) => b.toString(16).padStart(2, '0')).join('');
     const now = Date.now();
 
+    const AutoResponsePair = (globalThis as unknown as {
+      WebSocketRequestResponsePair?: new (request: string, response: string) => unknown;
+    }).WebSocketRequestResponsePair;
+    if (AutoResponsePair && this.state.setWebSocketAutoResponse) {
+      this.state.setWebSocketAutoResponse(new AutoResponsePair('PING', 'PONG'));
+    }
     this.state.acceptWebSocket(server);
     server.serializeAttachment({
       phase: 'challenge',
       challenge,
-      challengeExpiresAt: now + AUTH_CHALLENGE_TTL_MS
+      challengeExpiresAt: now + AUTH_CHALLENGE_TTL_MS,
+      expectedSubscriptionShard: shard.toLowerCase()
     } satisfies SocketAttachment);
 
     sendJson(server, {
@@ -186,6 +204,10 @@ export class VelRelayDurableObject {
   }
 
   async webSocketMessage(socket: DurableSocket, rawMessage: string | ArrayBuffer): Promise<void> {
+    if (rawMessage === 'PING') {
+      try { socket.send('PONG'); } catch {}
+      return;
+    }
     if (byteLength(rawMessage) > MAX_MESSAGE_BYTES) {
       sendJson(socket, { type: 'ERROR', error: 'MESSAGE_TOO_LARGE' });
       socket.close(1009, 'Message too large');
@@ -319,6 +341,16 @@ export class VelRelayDurableObject {
           error: !device ? 'DEVICE_NOT_REGISTERED' : device.authUid !== tokenCheck.uid ? 'AUTH_UID_MISMATCH' : 'ROLE_MISMATCH'
         });
         socket.close(4003, 'Device authorization failed');
+        return;
+      }
+
+      const subscriptionUid = String(device.subscriptionUid || '').trim();
+      const expectedShard = pending.expectedSubscriptionShard || '';
+      const shardDigest = await crypto.subtle.digest('SHA-256', utf8(subscriptionUid));
+      const actualShard = Array.from(new Uint8Array(shardDigest), (value) => value.toString(16).padStart(2, '0')).join('');
+      if (!subscriptionUid || !expectedShard || actualShard !== expectedShard) {
+        sendJson(socket, { type: 'AUTH_ERROR', error: 'SUBSCRIPTION_SHARD_MISMATCH' });
+        socket.close(4003, 'Subscription shard mismatch');
         return;
       }
 
