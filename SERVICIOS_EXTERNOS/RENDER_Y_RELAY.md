@@ -1,70 +1,31 @@
-# VEL 0.1 — Render y servidor Relay
+# VEL 0.1 — Render Relay retirado de la arquitectura activa
 
-Guía operativa del relay WebSocket que usa actualmente la PWA. Este documento describe el código del repositorio; **no confirma por sí solo qué configuración tiene guardada el servicio en el panel de Render**.
+<badge>LEGADO — NO UTILIZAR PARA NUEVAS INSTALACIONES</badge>
 
-## Implementación que debe ejecutarse
+Desde la integración del relay nativo Cloudflare y WebRTC (PR #18), Render dejó de formar parte de la arquitectura prevista para VEL.
 
-La implementación activa para las pruebas de VEL 0.1 es:
+## Arquitectura activa
 
-- Archivo: `server-vel-repo/relay-server.ts`
-- Paquete standalone: `server-vel-repo/package.json`
-- Pruebas del protocolo: `server-vel-repo/test-relay.ts`
-- Script desde la raíz del repositorio: `npm run relay:start`, definido en el `package.json` raíz y dirigido a `server-vel-repo/relay-server.ts`.
+- Worker y activos PWA: `cloudflare/worker.ts` y `wrangler.jsonc`.
+- Coordinación de conexiones: `cloudflare/relay/VelRelayDurableObject.ts`.
+- Cliente de conexión y transferencia: `src/services/relayClient.ts`.
+- Los Durable Objects se distribuyen por cuenta VEL mediante un hash técnico del UID de suscripción.
+- Cloudflare transporta únicamente señalización WebRTC. Rechaza el contenido con `P2P_REQUIRED`.
+- Los archivos, notas y fragmentos viajan por RTCDataChannel cifrado entre CORE y MÓVIL. No se guardan ni se retransmiten en Render o Cloudflare.
 
-`server-vel/relay-server.ts` es una implementación heredada distinta. No debe confundirse con el relay que ejecutan el script raíz y las pruebas E2E actuales.
+La configuración de producción continúa protegida por `VEL_DURABLE_RELAY_ENABLED`. No activar esa variable hasta completar las pruebas de runtime Cloudflare y las pruebas reales entre dos teléfonos.
 
-## Configuración de Render
+## Código antiguo conservado
 
-Hay dos formas coherentes de configurar el servicio. La configuración que realmente está guardada en Render debe comprobarse en el Dashboard antes de cambiarla.
+`server-vel-repo/relay-server.ts` y `server-vel/` quedan en el repositorio como código histórico de la etapa anterior. No forman parte del nuevo flujo y no deben desplegarse para nuevas instalaciones.
 
-### Opción A — Repositorio completo como Root Directory
+Los scripts `npm run relay:start` y las instrucciones de este directorio son exclusivamente para pruebas o recuperación del relay antiguo. No configuran ni despliegan el Worker Cloudflare.
 
-- Root Directory: vacío (raíz del repositorio)
-- Runtime: Node.js 20 o superior
-- Build Command: `npm install`
-- Start Command: `npm run relay:start`
-- Health Check Path: `/health`
+## Qué no se ha hecho
 
-El script raíz inicia `server-vel-repo/relay-server.ts`.
+- No se ha detenido ni eliminado el servicio de Render desde su panel.
+- No se han borrado variables o secretos de Render.
+- No se ha cambiado la facturación ni se han contratado servicios.
+- No se afirma que el Worker Cloudflare esté desplegado o habilitado en producción.
 
-### Opción B — Subdirectorio standalone como Root Directory
-
-- Root Directory: `server-vel-repo`
-- Runtime: Node.js 20 o superior
-- Build Command: `npm install`
-- Start Command: `npm start`
-- Health Check Path: `/health`
-
-En esta opción Render instala las dependencias del paquete standalone y ejecuta su `relay-server.ts`.
-
-**No mezclar las opciones:** si Root Directory es `server-vel-repo`, no usar el script raíz `npm run relay:start`; si Root Directory está vacío, no asumir que el paquete standalone se instala como directorio raíz.
-
-## Variables de entorno
-
-Configurar en Render, sin incluir valores secretos en GitHub:
-
-| Variable | Uso |
-|---|---|
-| `FIREBASE_PROJECT_ID` | Identificador del proyecto Firebase: `proyecto-vel` |
-| `FIREBASE_SERVICE_ACCOUNT` | Credencial de servicio Firebase Admin para validar tokens y acceder a Firestore |
-| `RELAY_ALLOWED_ORIGINS` | Orígenes HTTPS permitidos; incluir el origen real de la PWA |
-| `PORT` | Puerto que Render inyecta automáticamente |
-
-No cargar credenciales de Mercado Pago en el relay. Esas credenciales pertenecen al Worker de Cloudflare.
-
-## Verificaciones después de un despliegue autorizado
-
-1. Abrir `https://server-vel.onrender.com/health`; comprobar HTTP 200 y que Firebase Admin figure configurado.
-2. Consultar `https://vel-core-cloudflare-01.pb927057.workers.dev/api/relay-config`; debe devolver `configured: true` y la URL WSS esperada.
-3. Abrir la PWA en dos teléfonos y verificar autenticación, emparejamiento y conexión.
-4. Transferir un archivo de prueba y confirmar recepción en CORE.
-5. Desconectar CORE y comprobar que MÓVIL informa que el destinatario no está disponible, sin almacenar ni poner en cola el contenido.
-
-Una compilación o CI verde no sustituye estas verificaciones en el servicio desplegado ni la prueba física con dos teléfonos.
-
-## Límites y seguridad
-
-- El relay transporta datos cifrados en memoria; no debe persistir contenido de archivos, SDP ni candidatos ICE.
-- No habilitar el relay experimental de Durable Objects ni cambiar el endpoint del cliente como parte de una actualización del relay Render.
-- No modificar secretos, facturación, plan, variables, Root Directory ni desplegar producción sin autorización explícita.
-- No se ha confirmado desde este repositorio si Render tiene Auto-Deploy habilitado, qué commit está activo ni qué Root Directory/Build Command/Start Command tiene configurados. Verificar esos datos en Render antes de cualquier despliegue.
+La retirada de Render aquí significa que el código y la documentación de VEL ya no lo consideran parte de la arquitectura activa; cualquier baja del servicio externo requiere una acción independiente en la cuenta de Render.
