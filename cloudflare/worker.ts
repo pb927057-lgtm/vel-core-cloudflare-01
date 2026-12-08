@@ -77,6 +77,15 @@ export default {
     const normalizedPath = normalizeApiPath(url.pathname);
 
     if (normalizedPath === '/api/relay') {
+      // Safe rollout gate: the Durable relay remains disabled until pairing,
+      // revocation fan-out and multi-DO routing are fully implemented and tested.
+      if (env.VEL_DURABLE_RELAY_ENABLED !== 'true') {
+        return jsonResponse(503, {
+          success: false,
+          error: 'El relay Durable Objects aún no está habilitado.',
+          code: 'DURABLE_RELAY_NOT_READY'
+        }, { 'Cache-Control': 'no-store' });
+      }
       if (!env.VEL_RELAY) {
         return jsonResponse(503, {
           success: false,
