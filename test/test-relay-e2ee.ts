@@ -14,7 +14,7 @@ import {
 import { VelStorageAdapter } from '../src/db/db';
 import { bindCommercialAccountToDevice, setupNewDeviceIdentity } from '../src/services/deviceIdentityService';
 import { VelRelayClient } from '../src/services/relayClient';
-import { VelRelayServer } from '../server-vel/relay-server';
+import { VelRelayServer } from '../server-vel-repo/relay-server';
 import { handleRegisterDevice } from '../functions/api/register-device';
 import { handleDeviceSession } from '../functions/api/device-session';
 import { handlePairingConfirm } from '../functions/api/pairing-confirm';
