@@ -223,7 +223,7 @@ export class VelRelayDurableObject {
   }
 
   private async authenticate(
-    socket: WebSocket,
+    socket: DurableSocket,
     pending: SocketAttachment,
     message: Record<string, any>
   ): Promise<void> {
