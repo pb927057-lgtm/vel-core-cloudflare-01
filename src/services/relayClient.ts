@@ -103,7 +103,7 @@ export type IncomingRelayDataHandler = (msg: {
 
 const MAX_SEEN_OP_IDS = 4000;
 
-export const OFFICIAL_PRODUCTION_RELAY_WSS_URL = 'wss://server-vel.onrender.com';
+export const OFFICIAL_PRODUCTION_RELAY_WSS_URL = 'wss://vel-core-cloudflare-01.workers.dev/api/relay';
 export const OFFICIAL_CLOUDFLARE_APP_URL = 'https://vel-core-cloudflare-01.pb927057.workers.dev';
 export const PREVIEW_RELAY_DISABLED_NOTICE =
   'Entorno de vista previa: la conexión en vivo con el Relay está disponible desde la aplicación publicada en el dominio oficial de Cloudflare (https://vel-core-cloudflare-01.pb927057.workers.dev).';
