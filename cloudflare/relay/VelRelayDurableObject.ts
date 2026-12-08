@@ -31,6 +31,9 @@ interface DurableStorage {
   get<T = unknown>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
   delete(key: string): Promise<boolean>;
+  list<T = unknown>(options?: { prefix?: string }): Promise<Map<string, T>>;
+  setAlarm(timestamp: number): Promise<void>;
+  clearAlarm(): Promise<void>;
 }
 
 interface HibernatingWebSocket {
@@ -471,11 +474,30 @@ export class VelRelayDurableObject {
   private async savePairingOffer(offer: PairingOffer): Promise<void> {
     this.pairingOffers.set(offer.code, offer);
     await this.state.storage.put('pair:' + offer.code, offer);
+    const allOffers = await this.state.storage.list<PairingOffer>({ prefix: 'pair:' });
+    const nextExpiry = Math.min(...Array.from(allOffers.values()).map((item) => item.expiresAt));
+    if (Number.isFinite(nextExpiry)) await this.state.storage.setAlarm(nextExpiry);
   }
 
   private async deletePairingOffer(code: string): Promise<void> {
     this.pairingOffers.delete(code);
     await this.state.storage.delete('pair:' + code);
+  }
+
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    const offers = await this.state.storage.list<PairingOffer>({ prefix: 'pair:' });
+    let nextExpiry = Number.POSITIVE_INFINITY;
+    for (const [key, offer] of offers.entries()) {
+      if (!offer || offer.expiresAt <= now) {
+        await this.state.storage.delete(key);
+        this.pairingOffers.delete(offer?.code || key.slice(5));
+      } else {
+        nextExpiry = Math.min(nextExpiry, offer.expiresAt);
+      }
+    }
+    if (Number.isFinite(nextExpiry)) await this.state.storage.setAlarm(nextExpiry);
+    else await this.state.storage.clearAlarm();
   }
 
   private async handlePairingOffer(socket: DurableSocket, sender: SocketAttachment, message: Record<string, any>): Promise<void> {
@@ -739,6 +761,53 @@ export class VelRelayDurableObject {
       !Number.isSafeInteger(timestamp)
     ) {
       sendJson(senderSocket, { type: 'ERROR', error: 'INVALID_RELAY_DATA', operationId });
+      return;
+    }
+
+    let authorizationCheck;
+    try {
+      const store = this.getDeviceStore();
+      authorizationCheck = await verifyPeerCommunicationAuthorization(store, senderId, recipientId);
+      if (!authorizationCheck.authorized || !authorizationCheck.link || authorizationCheck.link.linkId !== linkId) {
+        if (authorizationCheck.reasonCode === 'DEVICE_REVOKED') {
+          sendJson(senderSocket, { type: 'REVOCATION_NOTICE', message: 'Este dispositivo fue desvinculado en VEL CORE.', timestamp: Date.now() });
+          senderSocket.close(4003, 'Device revoked');
+          return;
+        }
+        sendJson(senderSocket, {
+          type: 'DELIVERY_FAILED',
+          operationId,
+          recipientId,
+          reason: authorizationCheck.reasonCode || 'UNAUTHORIZED',
+          message: 'No existe autorización activa entre ambos teléfonos.'
+        });
+        return;
+      }
+      const pairStatus = await verifyPairSubscriptionAccess(store, {
+        coreSubscriptionUid: authorizationCheck.device?.subscriptionUid,
+        terminalSubscriptionUid: authorizationCheck.peerDevice?.subscriptionUid,
+        linkSubscriptionUid: authorizationCheck.link.subscriptionUid,
+        authorizationSubscriptionUid: authorizationCheck.authorization?.subscriptionUid
+      }, new Date());
+      if (!pairStatus.ok) {
+        sendJson(senderSocket, { type: 'SUBSCRIPTION_STATUS', subscriptionStatus: pairStatus.subscriptionStatus, timestamp: Date.now() });
+        sendJson(senderSocket, {
+          type: 'DELIVERY_FAILED',
+          operationId,
+          recipientId,
+          reason: pairStatus.code || 'SUBSCRIPTION_EXPIRED',
+          message: pairStatus.reason || 'No se pudo validar una suscripción activa para ambos teléfonos.'
+        });
+        return;
+      }
+    } catch {
+      sendJson(senderSocket, {
+        type: 'DELIVERY_FAILED',
+        operationId,
+        recipientId,
+        reason: 'SUBSCRIPTION_VERIFICATION_UNAVAILABLE',
+        message: 'No se pudo comprobar la autorización en este momento. Reintenta manualmente.'
+      });
       return;
     }
 
