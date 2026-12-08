@@ -105,7 +105,9 @@ async function main(): Promise<void> {
     };
     (client as any).peerDataChannel = dataChannel;
     const pending = client.sendRelayPayload(payload, 2_000);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let attempt = 0; attempt < 100 && sentByDataChannel.length === 0; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     const envelope = JSON.parse(sentByDataChannel[0] || '{}');
     assert(envelope.type === 'RELAY_DATA' && envelope.payload?.kind === 'e2ee', 'El DataChannel transporta únicamente el sobre cifrado E2EE');
     await (client as any).handlePeerDataMessage(JSON.stringify({
