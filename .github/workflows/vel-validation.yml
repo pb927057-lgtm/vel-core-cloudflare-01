@@ -38,6 +38,8 @@ jobs:
         run: npx --yes wrangler@4.135.0 deploy --dry-run --outdir /tmp/vel-worker-dry-run
       - name: TypeScript check
         run: npm run lint
+      - name: Worker environment binding pass-through tests
+        run: npx tsx test/test-worker-env-binding.ts
       - name: PWA manifest and service worker validation
         run: |
           node --check public/sw.js
