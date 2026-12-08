@@ -15,7 +15,7 @@ Firebase Authentication conserva la identidad de las cuentas. Mercado Pago conti
 | `pagos_procesados/{paymentId}` | `processed_payments` | Clave primaria por ID de pago para idempotencia, reversión y recálculo de vigencia. |
 | `configuracion_comercial/precios` | `commercial_pricing` | Una fila vigente (singleton). |
 | `configuracion_comercial/precios/historial/{id}` | `commercial_pricing_history` | Historial de tarifas, incluyendo fecha, administrador y motivo. |
-| `suscriptores/{uid}/historial_contratos/{version}` | `contract_acceptances` | Clave compuesta UID + versión. Debe conservar URL, aceptación afirmativa y fecha. |
+| `suscriptores/{uid}/historial_contratos/{version}` y `aceptaciones_contrato/{uid}` (compatibilidad) | `contract_acceptances` | Fuente principal: historial por versión. La colección raíz es fallback de lectura/compatibilidad y también debe inventariarse al importar; consolidar por UID + versión sin sobrescribir una aceptación histórica válida. Conservar URL, aceptación afirmativa y fecha. |
 | `webhook_events/{eventId}` | `payment_webhook_events` | Eventos del circuito histórico Preapproval; no confundir con pagos Checkout Pro. |
 
 No migrar correos electrónicos heredados de los documentos comerciales. La autenticación y el correo de acceso continúan bajo Firebase Auth. No importar datos de dispositivos, enlaces o autorizaciones a estas tablas comerciales.
@@ -36,6 +36,7 @@ El esquema reserva `modalidad_comercial` en el suscriptor para `manual_30d` o `p
 - Registrar cada evento histórico Preapproval de forma idempotente por `event_id`.
 - Las modificaciones de tarifa y su fila de historial deben ser atómicas.
 - La aceptación contractual se conserva por versión; no sobrescribir aceptaciones de versiones anteriores.
+- Al importar contratos, revisar tanto `suscriptores/{uid}/historial_contratos/{version}` como `aceptaciones_contrato/{uid}`. El historial por versión es la fuente principal; el documento raíz es una ruta de compatibilidad consultada cuando falta el historial. Si ambos existen para la misma versión, validar UID, versión, URL oficial, aceptación y fecha; conservar el registro válido y documentar cualquier conflicto en vez de sobrescribirlo.
 - No borrar registros financieros por baja de cuenta ni usar cascadas que eliminen historial.
 - Fechas se normalizan a ISO 8601 UTC en D1; el importador debe convertir correctamente los Timestamp de Firestore.
 - No persistir email ni otros datos personales innecesarios en las tablas comerciales.
