@@ -2,6 +2,7 @@ import {
   DeviceIdentitySummary,
   EncryptedRelayPayload,
   PairingSessionContract,
+  RelayServerConfigResponse,
   RelayClientContract,
   RelayConnectionState,
   RelayDataPayload,
