@@ -91,7 +91,7 @@ export interface VelIncomingChunkRecord {
 export interface RelayServerConfigResponse {
   configured: boolean;
   wssUrl: string | null;
-  source?: 'env' | 'vite_env' | 'production_default' | 'none';
+  source?: 'env' | 'vite_env' | 'production_default' | 'cloudflare_durable_object' | 'none';
   message?: string;
 }
 
