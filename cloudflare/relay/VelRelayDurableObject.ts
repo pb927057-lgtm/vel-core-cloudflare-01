@@ -226,6 +226,9 @@ export class VelRelayDurableObject {
       case 'PING':
         sendJson(socket, { type: 'PONG', timestamp: Date.now() });
         return;
+      case 'PEER_SIGNAL':
+        await this.routePeerSignal(socket, attachment, message);
+        return;
       case 'RELAY_DATA':
         await this.routeEncryptedData(socket, attachment, message);
         return;
@@ -826,6 +829,97 @@ export class VelRelayDurableObject {
       ) return socket;
     }
     return null;
+  }
+
+  private async routePeerSignal(
+    senderSocket: DurableSocket,
+    sender: SocketAttachment,
+    message: Record<string, any>
+  ): Promise<void> {
+    const senderId = String(message.senderId || '').trim();
+    const recipientId = String(message.recipientId || '').trim();
+    const linkId = String(message.linkId || '').trim();
+    const signal = message.signal;
+    const timestamp = Number(message.timestamp);
+    if (
+      senderId !== sender.deviceId ||
+      !recipientId ||
+      recipientId !== sender.peerDeviceId ||
+      !linkId ||
+      linkId !== sender.linkId ||
+      !signal ||
+      typeof signal !== 'object' ||
+      !['offer', 'answer', 'ice'].includes(String(signal.kind || '')) ||
+      !Number.isSafeInteger(timestamp) ||
+      Math.abs(Date.now() - timestamp) > 60_000
+    ) {
+      sendJson(senderSocket, { type: 'ERROR', error: 'INVALID_PEER_SIGNAL' });
+      return;
+    }
+    if (
+      (signal.kind === 'offer' || signal.kind === 'answer') &&
+      (!signal.description || typeof signal.description.sdp !== 'string' || signal.description.sdp.length > 100_000)
+    ) {
+      sendJson(senderSocket, { type: 'ERROR', error: 'INVALID_PEER_DESCRIPTION' });
+      return;
+    }
+    if (
+      signal.kind === 'ice' &&
+      (!signal.candidate || typeof signal.candidate !== 'object' ||
+        typeof signal.candidate.candidate !== 'string' ||
+        signal.candidate.candidate.length > 4_096)
+    ) {
+      sendJson(senderSocket, { type: 'ERROR', error: 'INVALID_ICE_CANDIDATE' });
+      return;
+    }
+
+    try {
+      const store = this.getDeviceStore();
+      const auth = await verifyPeerCommunicationAuthorization(store, senderId, recipientId);
+      if (!auth.authorized || !auth.link || auth.link.linkId !== linkId) {
+        sendJson(senderSocket, { type: 'ERROR', error: auth.reasonCode || 'PAIRING_NOT_ACTIVE' });
+        return;
+      }
+      const pairStatus = await verifyPairSubscriptionAccess(store, {
+        coreSubscriptionUid: auth.device?.subscriptionUid,
+        terminalSubscriptionUid: auth.peerDevice?.subscriptionUid,
+        linkSubscriptionUid: auth.link.subscriptionUid,
+        authorizationSubscriptionUid: auth.authorization?.subscriptionUid
+      }, new Date());
+      if (!pairStatus.ok) {
+        sendJson(senderSocket, {
+          type: 'ERROR',
+          error: pairStatus.code || 'SUBSCRIPTION_REQUIRED',
+          message: pairStatus.reason || 'Suscripción no válida para negociar la conexión directa.'
+        });
+        return;
+      }
+    } catch {
+      sendJson(senderSocket, {
+        type: 'ERROR',
+        error: 'PEER_SIGNAL_AUTH_UNAVAILABLE',
+        message: 'No se pudo verificar la autorización para la conexión directa.'
+      });
+      return;
+    }
+
+    const peerSocket = this.findDeviceSocket(recipientId, senderSocket);
+    if (!peerSocket) {
+      sendJson(senderSocket, {
+        type: 'ERROR',
+        error: 'PEER_OFFLINE',
+        message: 'El otro teléfono no está conectado; no se guardó la señalización.'
+      });
+      return;
+    }
+    sendJson(peerSocket, {
+      type: 'PEER_SIGNAL',
+      senderId,
+      recipientId,
+      linkId,
+      signal,
+      timestamp: Date.now()
+    });
   }
 
   private async routeEncryptedData(
