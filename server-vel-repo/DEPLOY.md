@@ -1,45 +1,28 @@
-# VEL 0.1 — Paquete standalone del servidor Relay
+# Servidor Relay antiguo — archivo histórico
 
-Este directorio contiene la implementación del relay que ejecutan las pruebas actuales:
+<badge>LEGADO — NO DESPLEGAR PARA LA ARQUITECTURA ACTUAL DE VEL</badge>
 
-- Servidor: `relay-server.ts`
-- Pruebas: `test-relay.ts`
-- Paquete: `package.json`
-- Node.js: versión 20 o superior
+Este paquete pertenece a la etapa anterior en la que VEL utilizaba un servidor WebSocket independiente. Se conserva para consulta técnica y recuperación histórica, pero ya no es el relay previsto para VEL 0.1.
 
-## Configuración Render cuando Root Directory = `server-vel-repo`
+## Arquitectura que lo reemplaza
 
-- Build Command: `npm install`
-- Start Command: `npm start` (equivalente a `npm run relay:start`)
-- Health Check Path: `/health`
+- Cloudflare Worker: `cloudflare/worker.ts`
+- Durable Object: `cloudflare/relay/VelRelayDurableObject.ts`
+- Cliente: `src/services/relayClient.ts`
+- Documentación activa: `cloudflare/relay/README.md`
 
-Si Render utiliza la raíz del repositorio como Root Directory, esta guía no aplica directamente: usar `npm install` y `npm run relay:start` desde la raíz, cuyo script inicia este mismo archivo.
+Cloudflare autentica los dispositivos y coordina la señalización WebRTC. El contenido se transmite por RTCDataChannel cifrado directamente entre VEL CORE y VEL MÓVIL. El Durable Object rechaza mensajes de contenido; no almacena archivos ni mantiene colas.
 
-## Variables de entorno
+## Sobre este paquete antiguo
 
-| Variable | Obligatoria | Descripción |
-|---|---|---|
-| `FIREBASE_PROJECT_ID` | Sí | `proyecto-vel` |
-| `FIREBASE_SERVICE_ACCOUNT` | Sí | Credencial JSON o Base64 de Firebase Admin SDK |
-| `RELAY_ALLOWED_ORIGINS` | Según entorno | Lista separada por comas de orígenes HTTPS permitidos |
-| `PORT` | En Render | Puerto inyectado por la plataforma |
+- `relay-server.ts`: implementación WebSocket anterior.
+- `test-relay.ts`: pruebas del protocolo anterior.
+- `package.json`: dependencias del servidor histórico.
 
-No guardar credenciales reales en este directorio ni en GitHub. Las credenciales de Mercado Pago no pertenecen al proceso relay.
+No ejecutar `npm start` ni `npm run relay:start` para desplegar el relay actual. Esos comandos solo arrancan el servidor antiguo.
 
-## Pruebas locales
+## Migración a Cloudflare
 
-Desde este directorio:
+El Worker usa el binding `VEL_RELAY` y la migración SQLite declarados en `wrangler.jsonc`. La bandera `VEL_DURABLE_RELAY_ENABLED` permanece desactivada hasta que se completen pruebas reales de runtime y de dos teléfonos. No activar TURN, facturación ni servicios pagos sin aprobación expresa.
 
-```bash
-npm install
-npm run build
-npm test
-```
-
-## Verificación de producción
-
-Tras un despliegue autorizado, comprobar `/health`, `/api/relay-config` desde la PWA y completar una prueba real de conexión y transferencia entre CORE y MÓVIL.
-
-El repositorio no permite conocer la configuración efectiva del servicio Render. Confirmar en el Dashboard su Root Directory, comandos, variables, commit desplegado y política de Auto-Deploy antes de modificar o reiniciar el servicio.
-
-La implementación heredada `server-vel/relay-server.ts` es distinta; no sustituirla ni desplegarla por confusión con este paquete.
+Conservar este directorio no significa que Render siga siendo necesario ni que su servicio externo esté activo.
