@@ -365,12 +365,14 @@ async function runTests() {
       const m = JSON.parse(raw.toString());
       if (m.type === 'AUTH_CHALLENGE') {
         const timestamp = Date.now();
-        void signChallengeInline(
-          (coreStorage.getIdentity() as any).privateSigningKey,
-          m.challenge,
-          coreLocal.deviceId,
-          timestamp
-        ).then((signatureBase64) => {
+        void coreStorage.getIdentity().then(async (record) => {
+          if (!record?.privateSigningKey) throw new Error('No existe la clave privada de firma del CORE de prueba.');
+          const signatureBase64 = await signChallengeInline(
+            record.privateSigningKey,
+            m.challenge,
+            coreLocal.deviceId,
+            timestamp
+          );
           s.send(JSON.stringify({
             type: 'AUTH',
             deviceId: coreLocal.deviceId,
