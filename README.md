@@ -1,101 +1,68 @@
-# VEL 0.1 — Aplicación web progresiva (PWA)
+# VEL 0.1 — PWA para dos teléfonos
 
-VEL 0.1 se desarrolla actualmente como una aplicación web progresiva (PWA) instalable desde el navegador en teléfonos compatibles. La arquitectura activa utiliza dos dispositivos:
+VEL 0.1 es una aplicación web progresiva (PWA) instalable en teléfonos compatibles. Este repositorio contiene la aplicación React/TypeScript, el Cloudflare Worker, la configuración de Firebase y las pruebas automatizadas. No contiene una compilación Android nativa ni un APK.
 
-- **VEL CORE:** dispositivo principal que recibe y conserva los datos personales.
-- **VEL MÓVIL:** terminal remoto que envía información a CORE y elimina su copia temporal al recibir confirmación de guardado.
+## Roles
 
-> Este repositorio contiene la aplicación web/PWA y el Worker de Cloudflare. No debe interpretarse como una compilación Android nativa ni como evidencia de que exista un APK instalable.
+- **VEL CORE:** teléfono custodio. Guarda localmente los archivos y notas recibidos en IndexedDB.
+- **VEL MÓVIL:** teléfono de uso diario. Prepara el contenido en memoria durante el envío y lo elimina al terminar. No mantiene una bóveda persistente de contenido personal.
 
-## Arquitectura desplegada
+## Arquitectura vigente
 
-| Componente | Repositorio / servicio | Función |
-|---|---|---|
-| Aplicación PWA y API | Este repositorio; Cloudflare Worker `vel-core-cloudflare-01` | Interfaz web, identidad, sesiones, emparejamiento, configuración y API |
-| Datos técnicos | Firebase Authentication y Firestore, proyecto `proyecto-vel` | Identidad autenticada y metadatos técnicos de dispositivos, vínculos, autorizaciones y suscripciones |
-| Relay WebSocket | Repositorio `pb927057-lgtm/server-vel`; Render `server-vel` | Transporte en tiempo real entre CORE y MÓVIL |
-| Custodia personal | Almacenamiento local de VEL CORE | Fotos, vídeos, notas y archivos recibidos |
+| Componente | Responsabilidad |
+|---|---|
+| PWA (src/, public/) | Interfaz, captura, selección, notas, instalación y operaciones del usuario |
+| Cloudflare Worker (cloudflare/worker.ts) | API, autenticación técnica, configuración, emparejamiento y acceso al Durable Object |
+| Durable Object VEL_RELAY | Señalización WebRTC, presencia, emparejamiento y revocación; no transporta contenido personal |
+| WebRTC DataChannel | Transferencia directa entre CORE y MÓVIL |
+| Firebase Auth / Firestore | Identidad autenticada y metadatos técnicos/comerciales; no guarda fotos, vídeos, notas ni archivos |
+| IndexedDB de CORE | Custodia local del contenido personal |
 
-La información personal debe permanecer en CORE. El Relay no debe guardar contenido de mensajes o archivos en disco, logs ni nube. Firestore no es un almacén de fotos, vídeos, notas ni archivos.
+El contenido de las transferencias se cifra en la aplicación con AES-256-GCM y viaja por un canal WebRTC DataChannel protegido por DTLS. Cloudflare se utiliza para señalización y control, no como almacén ni como ruta alternativa para el contenido. El Durable Object rechaza los paquetes de contenido que intenten pasar por el WebSocket.
 
-## Principios de funcionamiento
+## Reglas operativas importantes
 
-- CORE es el destino de custodia de los datos personales.
-- MÓVIL conserva únicamente una copia temporal durante un envío y la elimina tras confirmación de CORE.
-- Si no se puede confirmar la entrega, VEL informa el fallo o estado desconocido; no debe crear una cola persistente ni enviar automáticamente más tarde.
-- El Relay valida tokens, dispositivos, vínculo, autorización y suscripción antes de enrutar datos.
-- La revocación y el reemplazo del móvil se gestionan desde CORE. Si no hay conexión, el estado debe mostrarse como pendiente o desconocido hasta obtener confirmación.
-- La activación de una suscripción depende de la confirmación válida del proveedor de pagos y del webhook; el retorno del navegador no activa por sí solo el servicio.
+- MÓVIL no conserva una cola persistente ni realiza envíos diferidos.
+- Si no se confirma el envío, VEL informa el error o estado desconocido y descarta la copia temporal de MÓVIL. El usuario debe comprobar CORE antes de volver a seleccionar el contenido.
+- La recepción desde el menú Compartir de Android utiliza una bandeja local temporal para que el usuario confirme o descarte el lote.
+- Los archivos tienen un límite actual de 100 MB y se transfieren en bloques de 128 KB con verificación SHA-256.
+- WebRTC utiliza servidores STUN públicos. No hay TURN configurado: ciertas redes, NAT o firewalls pueden impedir una conexión directa. En ese caso la transferencia debe fallar explícitamente; no se envía el contenido por el relay.
+- Las copias de CORE son locales. Si se pierde el teléfono o se borran los datos del navegador, Firebase y Cloudflare no pueden recuperar esos archivos.
+- VEL 0.1 es una PWA, no un APK Android.
+- No se ha demostrado capacidad para 500 suscriptores concurrentes. Hace falta una prueba de carga y revisión de costes.
 
-## Desarrollo local de la PWA
+## Estado del relay Cloudflare
 
-Requisitos: Node.js 24 y npm 10 o compatible con el lockfile.
+El Worker incorpora el binding Durable Object y su migración SQLite en wrangler.jsonc. El relay permanece bloqueado mientras VEL_DURABLE_RELAY_ENABLED no sea exactamente true. La API GET /api/relay-config informa configured: false en ese estado y la aplicación respeta esa respuesta sin intentar una conexión alternativa.
 
-```bash
+No habilitar la variable en producción hasta:
+1. Confirmar el despliegue del commit esperado en Cloudflare.
+2. Verificar el binding VEL_RELAY y la migración Durable Object.
+3. Preparar un entorno y una prueba controlada con dos teléfonos.
+4. Autorizar expresamente la activación.
+
+Guía: [Despliegue y prueba real del relay](./cloudflare/relay/DEPLOY_AND_TEST.md).
+
+## Desarrollo y comprobaciones
+
+Requisitos: Node.js 24 y npm 10.
+
+~~~bash
 npm ci
 npm run dev
-```
-
-El servidor de desarrollo de Vite se inicia en el puerto 3000.
-
-Comprobaciones locales:
-
-```bash
 npm run lint
 npm run build
-```
+~~~
 
-La salida de producción se genera en `dist/`. El despliegue activo se realiza mediante la integración de Cloudflare con GitHub y la configuración del Worker definida en `wrangler.jsonc`.
+La validación de GitHub Actions ejecuta además auditoría de dependencias, dry-run de Cloudflare Worker y pruebas de regresión de API, transferencia CORE-only, cámara, Share Target, desconexión/reconexión, E2EE, WebRTC, pairing, suscripción y reemplazo del móvil.
 
-## Pruebas automatizadas
+Las pruebas automatizadas no sustituyen el despliegue ni la prueba física. No declarar VEL lista para producción hasta comprobar la versión publicada y completar una prueba real de dos teléfonos.
 
-La validación de GitHub Actions ejecuta, entre otras, estas comprobaciones:
+## Documentación vigente
 
-- Instalación reproducible de dependencias y auditoría de seguridad.
-- Compilación de producción y paquete Worker en modo dry-run.
-- Comprobación TypeScript.
-- Validación de manifiesto PWA, service worker y reglas Firebase.
-- Pruebas de regresión de API Cloudflare.
-- Transferencia de archivos con CORE como custodio.
-- Desconexión y reconexión.
-- Cifrado de extremo a extremo y autorización del Relay.
-- Emparejamiento, control de suscripción, revocación y reemplazo del móvil.
-
-Las pruebas automatizadas incluyen servicios simulados. Que pasen no demuestra por sí solo que los servicios de producción o dos teléfonos físicos estén conectados correctamente. La verificación final requiere comprobar los endpoints desplegados y realizar una prueba real entre CORE y MÓVIL.
-
-## Configuración de producción
-
-### Cloudflare Worker
-
-Configurar en el entorno del Worker, no en archivos versionados:
-
-- `FIREBASE_PROJECT_ID`: identificador del proyecto Firebase.
-- `FIREBASE_SERVICE_ACCOUNT`: credencial de servicio Firebase Admin, guardada como secreto.
-- `VEL_RELAY_WSS_URL`: URL WSS del Relay desplegado en Render.
-- Credenciales y secreto de webhook del proveedor de pagos, cuando se habilite el flujo comercial.
-
-### Render Relay
-
-Repositorio: `pb927057-lgtm/server-vel`.
-
-- Build Command: `npm install`
-- Start Command: `npm start`
-- Health Check Path: `/health`
-
-Variables de entorno requeridas:
-
-- `FIREBASE_PROJECT_ID`
-- `FIREBASE_SERVICE_ACCOUNT` (secreto; nunca incluir su contenido en Git)
-- `RELAY_ALLOWED_ORIGINS` (orígenes autorizados de la PWA)
-
-El endpoint `/health` informa si el proceso está activo y el resultado de una lectura de diagnóstico de Firestore. `firebaseAdminConfigured: true` solo indica que hay credenciales configuradas; para confirmar lectura real, `firestoreReadConnectivity` debe mostrar `CONNECTED`.
-
-## Instalación en teléfonos
-
-1. Abrir la URL pública de VEL en el navegador del teléfono.
-2. Utilizar la opción del navegador **Instalar aplicación** o **Añadir a pantalla de inicio**, si está disponible.
-3. Instalar/añadir VEL en ambos teléfonos.
-4. Configurar uno como **VEL CORE** y el otro como **VEL MÓVIL**.
-5. Completar el emparejamiento desde CORE y confirmar que ambos dispositivos aparecen conectados.
-
-La PWA no equivale a una aplicación Android nativa. Una futura versión APK requeriría un proyecto y un proceso de compilación Android específicos, que no se dan por existentes en esta etapa.
+- [Manual de usuario](./INSTRUCCIONES/MANUAL_DE_USUARIO_VEL.md)
+- [Configuración](./CONFIGURACION/GUIA_DE_CONFIGURACION_VEL.md)
+- [Despliegue](./DESPLIEGUE/GUIA_DE_DESPLIEGUE_VEL.md)
+- [Mantenimiento y pruebas](./MANTENIMIENTO/GUIA_DE_MANTENIMIENTO_VEL.md)
+- [Arquitectura de seguridad](./SEGURIDAD/ARQUITECTURA_DE_SEGURIDAD_VEL.md)
+- [Índice general](./INDICE_GENERAL.md)
