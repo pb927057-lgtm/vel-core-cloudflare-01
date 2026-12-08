@@ -143,6 +143,12 @@ export function isCloudflareRelayUrl(wssUrl?: string | null): boolean {
   }
 }
 
+async function createSubscriptionShard(subscriptionUid: string): Promise<string> {
+  const bytes = new TextEncoder().encode(subscriptionUid);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
+}
+
 export function generateNumericPairingCode(): string {
   const bytes = new Uint8Array(6);
   if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
@@ -609,7 +615,9 @@ export class VelRelayClient implements RelayClientContract {
         this.notifyNetworkOffline();
         return;
       }
-      const sent = this.sendRaw({ type: 'PING', timestamp: Date.now() });
+      const sent = isCloudflareRelayUrl(this.wssUrl)
+        ? this.sendRawText('PING')
+        : this.sendRaw({ type: 'PING', timestamp: Date.now() });
       if (!sent) return;
 
       this.clearHeartbeatWait();
@@ -846,7 +854,19 @@ export class VelRelayClient implements RelayClientContract {
       this.lastError = null;
       this.setState(this.reconnectAttempts > 0 ? 'RECONNECTING' : 'CONNECTING');
 
-      const socket = new this.WebSocketCtor(this.wssUrl);
+      let socketUrl = this.wssUrl;
+      if (isCloudflareRelayUrl(this.wssUrl)) {
+        const subscriptionUid = String(local.subscriptionUid || '').trim();
+        if (!subscriptionUid) {
+          this.lastError = 'No se pudo determinar la cuenta VEL para abrir el canal privado.';
+          this.setState('ERROR');
+          return;
+        }
+        const parsedSocketUrl = new URL(this.wssUrl);
+        parsedSocketUrl.searchParams.set('shard', await createSubscriptionShard(subscriptionUid));
+        socketUrl = parsedSocketUrl.toString();
+      }
+      const socket = new this.WebSocketCtor(socketUrl);
       this.ws = socket;
 
       const attachHandler = (eventName: string, fn: (...args: any[]) => void) => {
@@ -871,6 +891,10 @@ export class VelRelayClient implements RelayClientContract {
         const raw = evtOrData && typeof evtOrData === 'object' && 'data' in evtOrData ? evtOrData.data : evtOrData;
         const text = typeof raw === 'string' ? raw : raw?.toString?.('utf8') || '';
         if (!text) return;
+        if (text === 'PONG') {
+          void this.handleServerMessage({ type: 'PONG' });
+          return;
+        }
         try {
           const msg = JSON.parse(text);
           void this.handleServerMessage(msg);
@@ -1064,6 +1088,16 @@ export class VelRelayClient implements RelayClientContract {
     if (!this.ws || this.ws.readyState !== 1) return false;
     try {
       this.ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private sendRawText(payload: string): boolean {
+    if (!this.ws || this.ws.readyState !== 1) return false;
+    try {
+      this.ws.send(payload);
       return true;
     } catch {
       return false;
