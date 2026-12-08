@@ -161,7 +161,8 @@ export function resolveRelayConfigResponse(
     };
   }
 
-  const cleanWssUrl = String(data.wssUrl || '').trim().replace(/\\/+$/, '');
+  let cleanWssUrl = String(data.wssUrl || '').trim();
+  while (cleanWssUrl.endsWith('/')) cleanWssUrl = cleanWssUrl.slice(0, -1);
   if (!cleanWssUrl) return fallback;
 
   if (isPreview && isProductionRelayUrl(cleanWssUrl)) {
