@@ -64,7 +64,7 @@ Guía oficial de integración, configuración y diagnóstico del portal instituc
 
 ## 5. Qué variables o secretos utiliza
 
-*Todos los secretos de Mercado Pago residen exclusivamente en Cloudflare Workers; nunca en `blogger/vel-contratacion-mercadopago.html`, ni en `src/`, ni en Render.*
+*Todos los secretos de Mercado Pago residen exclusivamente en Cloudflare Workers; nunca en `blogger/vel-contratacion-mercadopago.html` ni en `src/`. Render no forma parte de la arquitectura activa.*
 
 | Variable (en Cloudflare Workers) | Tipo | Uso exacto |
 |---|---|---|
