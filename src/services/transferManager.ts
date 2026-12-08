@@ -45,6 +45,7 @@ interface IncomingFileSession {
   totalChunks: number;
   expectedSha256Hex: string;
   receivedChunks: number;
+  receivedChunkIndexes: Set<number>;
   sourceDeviceId: string;
   createdAt: number;
 }
@@ -931,6 +932,36 @@ export class VelTransferManager {
     }
 
     if (payload.kind === 'file_start') {
+      const expectedChunks =
+        Number.isSafeInteger(payload.sizeBytes) && payload.sizeBytes > 0
+          ? Math.ceil(payload.sizeBytes / VEL_CHUNK_SIZE_BYTES)
+          : 0;
+      const validFileKind = ['photo', 'video', 'file'].includes(String(payload.fileKind));
+      if (
+        typeof payload.itemId !== 'string' ||
+        !payload.itemId.trim() ||
+        typeof payload.title !== 'string' ||
+        !payload.title.trim() ||
+        payload.title.length > 255 ||
+        typeof payload.mimeType !== 'string' ||
+        payload.mimeType.length > 128 ||
+        !validFileKind ||
+        !Number.isSafeInteger(payload.sizeBytes) ||
+        payload.sizeBytes <= 0 ||
+        payload.sizeBytes > MAX_VEL_FILE_BYTES ||
+        !Number.isSafeInteger(payload.totalChunks) ||
+        payload.totalChunks !== expectedChunks ||
+        !/^[a-f0-9]{64}$/i.test(String(payload.sha256Hex || '')) ||
+        !Number.isSafeInteger(payload.createdAt) ||
+        payload.createdAt <= 0
+      ) {
+        this.emitTransferError(
+          String(payload.itemId || 'archivo-entrante'),
+          'VEL CORE rechazó los datos iniciales del archivo: metadatos o tamaño no válidos.',
+          'Archivo rechazado'
+        );
+        return;
+      }
       await this.store.cleanupIncomingChunks(payload.itemId);
       this.incomingSessions.set(payload.itemId, {
         itemId: payload.itemId,
@@ -941,6 +972,7 @@ export class VelTransferManager {
         totalChunks: payload.totalChunks,
         expectedSha256Hex: typeof payload.sha256Hex === 'string' ? payload.sha256Hex.trim().toLowerCase() : '',
         receivedChunks: 0,
+        receivedChunkIndexes: new Set<number>(),
         sourceDeviceId: senderId,
         createdAt: payload.createdAt
       });
@@ -951,9 +983,45 @@ export class VelTransferManager {
     if (payload.kind === 'file_chunk') {
       const session = this.incomingSessions.get(payload.itemId);
       if (!session) return;
-      const bytes = base64ToUint8Array(payload.dataBase64);
-      await this.store.stageIncomingChunk(payload.itemId, payload.chunkIndex, toExactArrayBuffer(bytes));
-      session.receivedChunks += 1;
+
+      const chunkIndex = payload.chunkIndex;
+      const encoded = payload.dataBase64;
+      if (
+        !Number.isSafeInteger(chunkIndex) ||
+        chunkIndex < 0 ||
+        chunkIndex >= session.totalChunks ||
+        payload.totalChunks !== session.totalChunks ||
+        typeof encoded !== 'string' ||
+        encoded.length === 0 ||
+        encoded.length > Math.ceil(VEL_CHUNK_SIZE_BYTES * 4 / 3) + 4 ||
+        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)
+      ) {
+        this.emitTransferError(payload.itemId, 'VEL CORE rechazó un fragmento del archivo por formato o índice inválido.', session.title);
+        return;
+      }
+
+      // Los duplicados no aumentan el contador ni pueden sustituir un fragmento ya recibido.
+      if (session.receivedChunkIndexes.has(chunkIndex)) return;
+
+      let bytes: Uint8Array;
+      try {
+        bytes = base64ToUint8Array(encoded);
+      } catch {
+        this.emitTransferError(payload.itemId, 'VEL CORE no pudo decodificar un fragmento del archivo.', session.title);
+        return;
+      }
+      const expectedChunkBytes = Math.min(
+        VEL_CHUNK_SIZE_BYTES,
+        session.sizeBytes - chunkIndex * VEL_CHUNK_SIZE_BYTES
+      );
+      if (bytes.byteLength !== expectedChunkBytes) {
+        this.emitTransferError(payload.itemId, 'VEL CORE rechazó un fragmento cuyo tamaño no coincide con el esperado.', session.title);
+        return;
+      }
+
+      await this.store.stageIncomingChunk(payload.itemId, chunkIndex, toExactArrayBuffer(bytes));
+      session.receivedChunkIndexes.add(chunkIndex);
+      session.receivedChunks = session.receivedChunkIndexes.size;
       this.emit();
       return;
     }
@@ -988,7 +1056,13 @@ export class VelTransferManager {
 
         const startHash = session.expectedSha256Hex;
         const endHash = typeof payload.sha256Hex === 'string' ? payload.sha256Hex.trim().toLowerCase() : '';
-        if (!/^[a-f0-9]{64}$/.test(startHash) || !/^[a-f0-9]{64}$/.test(endHash) || startHash !== endHash) {
+        if (
+          payload.sizeBytes !== session.sizeBytes ||
+          payload.totalChunks !== session.totalChunks ||
+          !/^[a-f0-9]{64}$/.test(startHash) ||
+          !/^[a-f0-9]{64}$/.test(endHash) ||
+          startHash !== endHash
+        ) {
           throw new Error(
             `Verificación SHA-256 rechazada para "${session.title}": el hash de origen falta o no coincide.`
           );
@@ -999,8 +1073,8 @@ export class VelTransferManager {
           title: session.title,
           fileKind: session.fileKind,
           mimeType: session.mimeType,
-          sizeBytes: payload.sizeBytes,
-          totalChunks: payload.totalChunks,
+          sizeBytes: session.sizeBytes,
+          totalChunks: session.totalChunks,
           sourceDeviceId: session.sourceDeviceId,
           createdAt: session.createdAt,
           expectedSha256Hex: endHash
