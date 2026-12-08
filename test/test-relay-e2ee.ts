@@ -501,7 +501,10 @@ async function runTests() {
     s.on('open', () => {
       s.send(JSON.stringify({ type: 'PAIRING_CLAIM', code: offerSession!.code, claimerDeviceId: 'VEL-MOV-ZZZZZZZZZZZZ' }));
     });
-    setTimeout(() => s.close(), 1000);
+    setTimeout(() => {
+      try { s.close(); } catch {}
+      resolve(false);
+    }, 1000);
   });
   assert(reuseRejected, 'Código ya utilizado no puede reutilizarse');
 
@@ -519,9 +522,11 @@ async function runTests() {
     }
   });
 
-  const ackReceived = new Promise<boolean>((resolve) => {
+  const ackReceived = new Promise<boolean>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Timeout esperando ACK de transferencia directa')), 5000);
     movClient.setDataHandler((msg) => {
       if (msg.payload.kind === 'item_ack' && msg.payload.itemId === 'ITEM-TEST-1' && msg.payload.ok) {
+        clearTimeout(timeout);
         resolve(true);
       }
     });
