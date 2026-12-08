@@ -6,6 +6,7 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS vel_subscribers (
   uid TEXT PRIMARY KEY NOT NULL,
+  version INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL CHECK (status IN ('pendiente_pago','activo','en_gracia','suspendido','vencido','cancelado')),
   plan TEXT,
   fecha_alta TEXT,
@@ -54,6 +55,7 @@ CREATE INDEX IF NOT EXISTS idx_payment_preferences_uid ON payment_preferences(ui
 CREATE INDEX IF NOT EXISTS idx_payment_preferences_status ON payment_preferences(status);
 
 -- payment_id es la clave de idempotencia del webhook Checkout Pro.
+-- Una preferencia solo puede acreditar un pago, incluso si ese pago se revierte.
 CREATE TABLE IF NOT EXISTS processed_payments (
   payment_id TEXT PRIMARY KEY NOT NULL,
   uid TEXT NOT NULL,
@@ -76,7 +78,9 @@ CREATE TABLE IF NOT EXISTS processed_payments (
   processed_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_processed_payments_uid ON processed_payments(uid);
-CREATE INDEX IF NOT EXISTS idx_processed_payments_preference ON processed_payments(preference_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_processed_payments_preference
+  ON processed_payments(preference_id)
+  WHERE preference_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_processed_payments_date ON processed_payments(date_approved);
 
 CREATE TABLE IF NOT EXISTS commercial_pricing (
@@ -98,6 +102,8 @@ CREATE TABLE IF NOT EXISTS commercial_pricing_history (
   change_reason TEXT,
   timestamp TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_commercial_pricing_history_updated_at
+  ON commercial_pricing_history(updated_at DESC);
 
 -- Firestore: suscriptores/{uid}/historial_contratos/{version}.
 CREATE TABLE IF NOT EXISTS contract_acceptances (
