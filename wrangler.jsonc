@@ -36,7 +36,7 @@
   ],
   "env": {
     "dev": {
-      "name": "vel-core-cloudflare-01-dev",
+      "name": "vel-dev-build",
       "workers_dev": true,
       "d1_databases": [
         {
