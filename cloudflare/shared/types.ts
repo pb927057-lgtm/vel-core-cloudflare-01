@@ -202,6 +202,8 @@ export interface D1DatabaseBinding {
 export interface CloudflareEnv {
   [key: string]: any;
   VEL_DB?: D1DatabaseBinding;
+  /** Compatibility alias for the binding currently present in the dev Worker dashboard. */
+  D1_DEV_BINDING?: D1DatabaseBinding;
 }
 
 export interface CloudflarePagesContext {
