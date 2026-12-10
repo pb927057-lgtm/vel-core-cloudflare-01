@@ -9,6 +9,59 @@ const PRICING_DOC_PATH = 'configuracion_comercial/precios';
 const PRICING_PARENT_DOC_PATH = 'configuracion_comercial/precios';
 const PRICING_HISTORY_COLLECTION = 'configuracion_comercial/precios/historial';
 
+interface D1PricingRow {
+  singleton_id?: number;
+  amount: number | string;
+  currency: string;
+  periodicity?: string;
+  updated_at: string;
+  updated_by?: string | null;
+  change_reason?: string | null;
+}
+
+interface D1PricingHistoryRow extends D1PricingRow {
+  id: string;
+  timestamp?: string;
+}
+
+/**
+ * A D1 binding is authoritative whenever it is present. In particular, a broken
+ * D1 binding must never silently fall back to production Firestore.
+ */
+export function hasD1PricingBinding(env: CloudflareEnv = {}): boolean {
+  return env.VEL_DB !== undefined || env.D1_DEV_BINDING !== undefined;
+}
+
+function getD1PricingDatabase(env: CloudflareEnv) {
+  const db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  if (!db || typeof db.prepare !== 'function') {
+    throw new PricingUnavailableError(
+      'El binding D1 de tarifas está presente pero no es válido.',
+      'd1_error'
+    );
+  }
+  return db;
+}
+
+function mapD1PricingRow(row: D1PricingRow): PricingConfig {
+  const monto = Number(row.amount);
+  const moneda = typeof row.currency === 'string' ? row.currency.trim().toUpperCase() : '';
+  if (!Number.isFinite(monto) || monto <= 0 || !isValidCurrencyCode(moneda)) {
+    throw new PricingUnavailableError(
+      'La tarifa registrada en D1 es inválida o está incompleta.',
+      'invalid_config'
+    );
+  }
+  return {
+    monto,
+    moneda,
+    periodicidad: 'mensual',
+    actualizadoEl: row.updated_at || new Date().toISOString(),
+    actualizadoPor: row.updated_by || 'administrador',
+    motivoCambio: row.change_reason || undefined
+  };
+}
+
 export const DEFAULT_PRICING: PricingConfig = {
   monto: 4500,
   moneda: 'ARS',
@@ -17,7 +70,7 @@ export const DEFAULT_PRICING: PricingConfig = {
   actualizadoPor: 'sistema_inicial'
 };
 
-export type PricingUnavailableReason = 'firestore_error' | 'not_configured' | 'invalid_config';
+export type PricingUnavailableReason = 'firestore_error' | 'd1_error' | 'not_configured' | 'invalid_config';
 
 export class PricingUnavailableError extends Error {
   public readonly code = 'PRICING_UNAVAILABLE';
@@ -41,6 +94,31 @@ export async function getCurrentPricing(
   env: CloudflareEnv = {},
   clientOverride?: FirestoreRestClient
 ): Promise<PricingConfig> {
+  if (!clientOverride && hasD1PricingBinding(env)) {
+    try {
+      const db = getD1PricingDatabase(env);
+      const row = await db
+        .prepare(
+          'SELECT amount, currency, periodicity, updated_at, updated_by, change_reason FROM commercial_pricing WHERE singleton_id = 1 LIMIT 1'
+        )
+        .first<D1PricingRow>();
+      if (!row) {
+        throw new PricingUnavailableError(
+          'No existe una tarifa vigente inicializada en la base D1 de desarrollo.',
+          'not_configured'
+        );
+      }
+      return mapD1PricingRow(row);
+    } catch (err: any) {
+      if (err instanceof PricingUnavailableError) throw err;
+      throw new PricingUnavailableError(
+        `No se pudo consultar la tarifa vigente en D1: ${err?.message || err}`,
+        'd1_error',
+        err
+      );
+    }
+  }
+
   if (!clientOverride && !hasFirebaseAdminCredentials(env)) {
     throw new PricingUnavailableError(
       'Credenciales de servidor Firebase no configuradas en Cloudflare para consultar la tarifa vigente.',
@@ -95,6 +173,9 @@ export async function initializePricing(
   env: CloudflareEnv = {},
   clientOverride?: FirestoreRestClient
 ): Promise<{ created: boolean; alreadyInitialized: boolean; pricing: PricingConfig }> {
+  if (!clientOverride && hasD1PricingBinding(env)) {
+    throw new Error('Las escrituras comerciales están deshabilitadas en el entorno D1 de desarrollo.');
+  }
   const monto = Number(montoInicial);
   const moneda = String(monedaInicial || '').toUpperCase().trim();
 
@@ -164,6 +245,9 @@ export async function updatePricing(
   env: CloudflareEnv = {},
   clientOverride?: FirestoreRestClient
 ): Promise<PricingConfig> {
+  if (!clientOverride && hasD1PricingBinding(env)) {
+    throw new Error('Las escrituras comerciales están deshabilitadas en el entorno D1 de desarrollo.');
+  }
   const monto = Number(nuevoMonto);
   const moneda = String(nuevaMoneda || '').toUpperCase().trim();
   if (!Number.isFinite(monto) || monto <= 0) {
@@ -200,6 +284,20 @@ export async function getPricingHistory(
   clientOverride?: FirestoreRestClient
 ): Promise<PricingHistoryEntry[]> {
   try {
+    if (!clientOverride && hasD1PricingBinding(env)) {
+      const db = getD1PricingDatabase(env);
+      const result = await db
+        .prepare(
+          'SELECT id, amount, currency, periodicity, updated_at, updated_by, change_reason, timestamp FROM commercial_pricing_history ORDER BY updated_at DESC LIMIT ?'
+        )
+        .bind(Math.max(1, Math.min(100, Math.floor(limitCount))))
+        .all<D1PricingHistoryRow>();
+      return (result.results || []).map((row) => ({
+        id: row.id,
+        ...mapD1PricingRow(row)
+      }));
+    }
+
     if (!clientOverride && !hasFirebaseAdminCredentials(env)) {
       return [];
     }
