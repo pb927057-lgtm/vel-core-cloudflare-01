@@ -10,6 +10,7 @@ on:
       - "fix/**"
       - "integracion/**"
       - "feature/**"
+      - "work/**"
   pull_request:
     branches:
       - main
