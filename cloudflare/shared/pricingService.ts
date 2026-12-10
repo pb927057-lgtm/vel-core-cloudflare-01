@@ -94,7 +94,7 @@ export async function getCurrentPricing(
   env: CloudflareEnv = {},
   clientOverride?: FirestoreRestClient
 ): Promise<PricingConfig> {
-  if (!clientOverride && hasD1PricingBinding(env)) {
+  if (hasD1PricingBinding(env)) {
     try {
       const db = getD1PricingDatabase(env);
       const row = await db
@@ -173,7 +173,7 @@ export async function initializePricing(
   env: CloudflareEnv = {},
   clientOverride?: FirestoreRestClient
 ): Promise<{ created: boolean; alreadyInitialized: boolean; pricing: PricingConfig }> {
-  if (!clientOverride && hasD1PricingBinding(env)) {
+  if (hasD1PricingBinding(env)) {
     throw new Error('Las escrituras comerciales están deshabilitadas en el entorno D1 de desarrollo.');
   }
   const monto = Number(montoInicial);
@@ -245,7 +245,7 @@ export async function updatePricing(
   env: CloudflareEnv = {},
   clientOverride?: FirestoreRestClient
 ): Promise<PricingConfig> {
-  if (!clientOverride && hasD1PricingBinding(env)) {
+  if (hasD1PricingBinding(env)) {
     throw new Error('Las escrituras comerciales están deshabilitadas en el entorno D1 de desarrollo.');
   }
   const monto = Number(nuevoMonto);
@@ -284,7 +284,7 @@ export async function getPricingHistory(
   clientOverride?: FirestoreRestClient
 ): Promise<PricingHistoryEntry[]> {
   try {
-    if (!clientOverride && hasD1PricingBinding(env)) {
+    if (hasD1PricingBinding(env)) {
       const db = getD1PricingDatabase(env);
       const result = await db
         .prepare(
