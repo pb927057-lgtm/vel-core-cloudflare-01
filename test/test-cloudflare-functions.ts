@@ -49,6 +49,7 @@ import { handleRevokeDevice } from '../functions/api/revoke-device';
 import { handleVerifyDeviceToken } from '../functions/api/verify-device-token';
 import { handleGetPricing } from '../functions/api/get-pricing';
 import { handleAdminPricing } from '../functions/api/admin-pricing';
+import { getPricingHistory } from '../cloudflare/shared/pricingService';
 import {
   defaultHasAcceptedContract,
   handleCreatePreference
@@ -980,6 +981,101 @@ async function main() {
       }
     );
     assert.equal(initAdmin.status, 201, JSON.stringify(await initAdmin.clone().json()));
+
+    const d1CurrentRow = {
+      singleton_id: 1,
+      amount: 500,
+      currency: 'ARS',
+      periodicity: 'mensual',
+      updated_at: '2026-12-10T10:00:00.000Z',
+      updated_by: 'seed-dev',
+      change_reason: 'Tarifa temporal de pruebas'
+    };
+    const d1HistoryRows = [{
+      id: 'history-dev-001',
+      ...d1CurrentRow,
+      timestamp: '2026-12-10T10:00:00.000Z'
+    }];
+    const makeD1PricingMock = (currentRow: any, historyRows: any[] = []) => ({
+      prepare(_query: string) {
+        const statement: any = {
+          bind(..._values: unknown[]) { return statement; },
+          async first() { return currentRow; },
+          async all() { return { results: historyRows, success: true }; },
+          async run() { return { success: true }; }
+        };
+        return statement;
+      }
+    });
+    const d1Env: CloudflareEnv = {
+      VEL_DB: makeD1PricingMock(d1CurrentRow, d1HistoryRows) as any
+    };
+
+    const d1PublicPrice = await handleGetPricing({
+      request: new Request('https://vel-dev-build.pb927057.workers.dev/api/get-pricing'),
+      env: d1Env
+    });
+    assert.equal(d1PublicPrice.status, 200, 'D1 pricing read must not require Firebase Admin service credentials');
+    assert.equal((await d1PublicPrice.json()).pricing.monto, 500);
+
+    const d1History = await getPricingHistory(10, d1Env);
+    assert.equal(d1History.length, 1);
+    assert.equal(d1History[0].id, 'history-dev-001');
+    assert.equal(d1History[0].monto, 500);
+
+    const d1AdminGet = await handleAdminPricing(
+      {
+        request: new Request('https://vel-dev-build.pb927057.workers.dev/api/admin-pricing'),
+        env: d1Env
+      },
+      {
+        verifyToken: async () => ({
+          uid: 'adm-d1',
+          email: 'admin@vel.com',
+          claims: validAdminClaims
+        })
+      }
+    );
+    assert.equal(d1AdminGet.status, 200);
+    const d1AdminBody = await d1AdminGet.json();
+    assert.equal(d1AdminBody.current.monto, 500);
+    assert.equal(d1AdminBody.history[0].id, 'history-dev-001');
+
+    let d1WriteAttempted = false;
+    const d1AdminPost = await handleAdminPricing(
+      {
+        request: new Request('https://vel-dev-build.pb927057.workers.dev/api/admin-pricing', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'update', monto: 900, moneda: 'ARS' })
+        }),
+        env: d1Env
+      },
+      {
+        verifyToken: async () => ({
+          uid: 'adm-d1',
+          email: 'admin@vel.com',
+          claims: validAdminClaims
+        }),
+        savePricing: async () => {
+          d1WriteAttempted = true;
+          throw new Error('No debe ejecutarse');
+        }
+      }
+    );
+    assert.equal(d1AdminPost.status, 409);
+    assert.equal((await d1AdminPost.json()).code, 'D1_DEVELOPMENT_READ_ONLY');
+    assert.equal(d1WriteAttempted, false, 'D1 development writes must remain disabled');
+
+    const emptyD1Env: CloudflareEnv = {
+      D1_DEV_BINDING: makeD1PricingMock(null) as any
+    };
+    const emptyD1Price = await handleGetPricing({
+      request: new Request('https://vel-dev-build.pb927057.workers.dev/api/get-pricing'),
+      env: emptyD1Env
+    });
+    assert.equal(emptyD1Price.status, 503);
+    assert.match((await emptyD1Price.json()).error, /D1 de desarrollo/);
   });
 
   await runCheck('7. /api/create-preference usa /api/payment-webhook en Cloudflare y CORS estricto de Blogger', async () => {
