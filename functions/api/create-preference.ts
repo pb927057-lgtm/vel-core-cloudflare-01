@@ -22,6 +22,11 @@ import {
   PreferenceResponse
 } from '../../cloudflare/shared/mercadopago';
 import { resolveEffectiveSubscriberPricing } from '../../cloudflare/shared/paymentRenewalService';
+import {
+  getD1Subscriber,
+  hasD1ContractAcceptance,
+  recordD1PreferenceIntent
+} from '../../cloudflare/shared/d1CommercialStore';
 import { getCurrentPricing, PricingUnavailableError } from '../../cloudflare/shared/pricingService';
 import { createSubscriptionPass } from '../../cloudflare/shared/subscriptionAccess';
 import {
@@ -58,6 +63,8 @@ async function defaultGetSubscriber(
   uid: string,
   env: CloudflareEnv = {}
 ): Promise<SuscriptorAdminRecord | null> {
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  if (d1Db) return getD1Subscriber(d1Db, uid);
   const client = createFirestoreRestClient(env);
   return client.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
 }
@@ -68,6 +75,16 @@ export async function defaultHasAcceptedContract(
 ): Promise<boolean> {
   const cleanUid = String(uid || '').trim();
   if (!cleanUid) return false;
+
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  if (d1Db) {
+    return hasD1ContractAcceptance(
+      d1Db,
+      cleanUid,
+      OFFICIAL_CONTRACT_VERSION,
+      OFFICIAL_CONTRACT_URL
+    );
+  }
 
   const client = createFirestoreRestClient(env);
   const doc = await client.getDocument<Record<string, any>>(
@@ -97,6 +114,12 @@ export async function defaultRecordPreferenceIntent(
   env: CloudflareEnv = {},
   clientOverride?: FirestoreRestClient
 ): Promise<void> {
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  if (d1Db && !clientOverride) {
+    await recordD1PreferenceIntent(d1Db, uid, preferenceId, effectivePricing);
+    return;
+  }
+
   const client = clientOverride || createFirestoreRestClient(env);
   const nowIso = new Date().toISOString();
 
@@ -173,6 +196,8 @@ export async function handleCreatePreference(
   deps: CreatePreferenceDeps = {}
 ): Promise<Response> {
   const { request, env = {} } = context;
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  const hasD1CommercialStore = Boolean(d1Db);
   const origin = request.headers.get('origin') ?? undefined;
   const host = getRequestHost(request);
   const corsHeaders = buildBloggerCorsHeaders(origin, host, env);
@@ -256,7 +281,7 @@ export async function handleCreatePreference(
   const authenticUid = tokenCheck.uid;
   const authenticEmail = (tokenCheck.email || '').trim().toLowerCase();
 
-  if (!deps.getPricing && !deps.getSubscriber && !hasFirebaseAdminCredentials(env)) {
+  if (!deps.getPricing && !deps.getSubscriber && !hasD1CommercialStore && !hasFirebaseAdminCredentials(env)) {
     const pending = getFirebaseAdminPendingConfigResponse(env);
     return jsonResponse(
       503,
@@ -292,7 +317,7 @@ export async function handleCreatePreference(
       );
     }
 
-    if (!deps.hasAcceptedContract && !hasFirebaseAdminCredentials(env)) {
+    if (!deps.hasAcceptedContract && !hasD1CommercialStore && !hasFirebaseAdminCredentials(env)) {
       const pending = getFirebaseAdminPendingConfigResponse(env);
       return jsonResponse(
         503,
