@@ -1,60 +1,49 @@
-# Entorno de desarrollo D1 de VEL 0.1
+# Integración comercial D1 de VEL 0.1
 
-## Objetivo y aislamiento
+## Entornos y aislamiento
 
-El entorno comercial de desarrollo utiliza un Worker separado llamado `vel-core-cloudflare-01-dev` y la base D1 `vel-commercial-dev`.
+- Worker de producción: `vel-core-cloudflare-01`.
+- Worker aislado de desarrollo: `vel-dev-build` (Wrangler `env.dev`).
+- Base D1 de desarrollo: `vel-commercial-dev`.
+- Database ID de desarrollo: `5b0a680a-8dee-497b-94e2-008aa59de3ee`.
+- Binding del entorno nombrado: `VEL_DB`.
+- Variable de protección del entorno de desarrollo: `VEL_COMMERCIAL_D1_READ_ONLY=true`.
 
-- Worker de producción: `vel-core-cloudflare-01` (sin cambios).
-- Worker de desarrollo: `vel-core-cloudflare-01-dev`.
-- Binding D1 disponible en desarrollo: `VEL_DB`.
-- Base D1: `vel-commercial-dev`.
-- Database ID: `5b0a680a-8dee-497b-94e2-008aa59de3ee`.
+La configuración D1 está declarada únicamente dentro de `env.dev`. El entorno raíz conserva el nombre `vel-core-cloudflare-01` y no recibe el binding D1 de desarrollo. No se debe reutilizar `vel-commercial-dev` como base comercial de producción.
 
-El binding D1 se declara únicamente dentro de `env.dev`. No se agrega `VEL_DB` al entorno predeterminado de producción. El nombre de Worker distinto evita que el despliegue de desarrollo sustituya al Worker principal.
-
-Wrangler no hereda bindings entre entornos nombrados. Por eso `VEL_RELAY` y su migración Durable Object también se declaran expresamente dentro de `env.dev`. Cloudflare crea el espacio Durable Object del Worker `vel-core-cloudflare-01-dev` separado del espacio del Worker principal; no debe apuntarse al script de producción.
-
-Los secretos de Cloudflare tampoco se heredan. No copiar secretos productivos al Worker de desarrollo. Si una prueba futura necesita Firebase u otro servicio externo, crear secretos de desarrollo separados y con permisos mínimos.
+Los secretos de Cloudflare no se heredan entre entornos. No copiar secretos productivos al Worker de desarrollo.
 
 ## Estado de la base de desarrollo
 
-La base D1 `vel-commercial-dev` ya fue creada en Cloudflare. En ella se aplicó previamente el esquema comercial de siete tablas y se cargó una tarifa inicial de prueba de 500 ARS:
+La base `vel-commercial-dev` ya existe y contiene las siete tablas comerciales definidas en `migrations/0001_commercial_core.sql). Se cargó una tarifa inicial de prueba de 500 ARS. Esa tarifa no es el precio comercial definitivo y no debe copiarse a producción.
 
-- `commercial_pricing`: fila singleton de prueba, 500 ARS mensual.
-- `commercial_pricing_history`: registro de historial asociado.
-- No se cargaron suscriptores ni pagos ficticios.
+La migración nueva `migrations/0002_payment_processing_token.sql` agrega tokens de concurrencia para evitar que webhooks simultáneos dupliquen renovaciones o actualizaciones de eventos. El archivo está preparado en el repositorio, pero **todavía no se ha aplicado a ninguna base D1 remota**.
 
-La tarifa de 500 ARS es exclusivamente de desarrollo. No debe copiarse a producción ni considerarse el precio comercial definitivo.
+## Código preparado en la rama de integración
 
-Antes del primer despliegue del Worker de desarrollo, verificar en la consola D1 que existan las siete tablas definidas en `migrations/0001_commercial_core.sql`. No volver a insertar la tarifa si ya existe.
+La rama `work/d1-commercial-payments` incorpora:
 
-## Despliegue controlado
+- Lectura y administración de tarifas D1. El entorno de desarrollo permanece protegido contra escrituras mediante `VEL_COMMERCIAL_D1_READ_ONLY`.
+- Lectura, creación y actualización de registros comerciales de suscriptores en D1.
+- Registro de aceptación contractual en `contract_acceptances`.
+- Creación de preferencias Checkout Pro en `payment_preferences`.
+- Procesamiento de pagos aprobados, duplicados y reversiones en `processed_payments`, mediante un lote D1 atómico y un token de concurrencia.
+- Registro de eventos históricos Preapproval en `payment_webhook_events`.
+- Consulta del estado comercial desde las rutas de cuenta, sesión de dispositivos, descarga y cancelación.
+- Firebase Authentication continúa siendo la autoridad de identidad. Los registros de dispositivos y autorizaciones siguen en Firestore; no forman parte de esta migración comercial.
 
-Desde un entorno autenticado en Cloudflare, el despliegue de desarrollo se realiza con:
+Cuando el binding D1 está presente, las rutas comerciales preparadas usan D1 como autoridad para esos datos. Cuando no está presente, conservan el comportamiento Firestore existente.
 
-```bash
-npx wrangler@4.135.0 deploy --env dev
-```
+## Validación y límites
 
-El chequeo local de configuración, sin publicar cambios, es:
+- Los controles de integración continua ejecutados hasta la integración de webhooks D1 aprobaron compilación, TypeScript, dry-runs de Wrangler, esquema D1 y pruebas de regresión.
+- Los cambios más recientes de administración de tarifas D1 todavía están pendientes de su resultado de CI.
+- No se ha desplegado esta rama en Cloudflare.
+- No se ha aplicado la migración 0002 en remoto.
+- No se han copiado suscriptores, pagos, preferencias ni aceptaciones desde Firestore.
+- No se han cambiado secretos, credenciales, pagos ni datos comerciales de producción.
+- El Worker principal `vel-core-cloudflare-01` permanece sin cambios.
 
-```bash
-npx wrangler@4.135.0 deploy --dry-run --env dev --outdir /tmp/vel-worker-dev-dry-run
-```
+## Paso posterior para producción
 
-El pipeline de GitHub ejecuta este dry-run para validar que Wrangler reconoce el entorno y sus bindings. Un dry-run no crea ni despliega el Worker en Cloudflare.
-
-Después del despliegue real, comprobar el Worker `vel-core-cloudflare-01-dev` en Cloudflare y confirmar que `VEL_DB` apunta al Database ID indicado y que `VEL_RELAY` pertenece al Worker de desarrollo. La comprobación de runtime debe ser de solo lectura antes de habilitar cualquier escritura comercial.
-
-## Límites de seguridad y migración
-
-- El entorno predeterminado sigue siendo `vel-core-cloudflare-01`; no se modifica su configuración ni sus bindings.
-- Firestore sigue siendo la autoridad comercial actual.
-- Firebase Authentication conserva la identidad de las cuentas.
-- Mercado Pago y sus webhooks no cambian.
-- No se migran suscriptores, pagos, preferencias ni aceptaciones contractuales.
-- No se cambia el servicio de tarifas para leer o escribir en D1 en este paso.
-- No se habilitan escrituras D1 desde endpoints comerciales.
-- No se despliega producción ni se modifican secretos de Cloudflare.
-
-La siguiente etapa, una vez verificados los bindings en runtime, será implementar y probar un adaptador D1 de lectura controlada. El cambio de autoridad comercial requerirá una etapa independiente, conciliación de datos y aprobación expresa.
+La promoción requiere una base D1 de producción independiente, con su propio Database ID; revisar y conciliar cualquier dato comercial existente; aplicar las migraciones aprobadas; configurar el binding de producción y retirar la protección de solo lectura únicamente en ese entorno. No se debe fusionar ni desplegar hasta contar con autorización expresa.
