@@ -414,7 +414,7 @@ export async function processVerifiedPaymentAtomic(
         paymentId,
         paymentStatus,
         preferenceId: candidatePreferenceId,
-        reason: `Suscriptor ${externalRef} no localizado en Firestore (suscriptores/{uid}).`
+        reason: `Suscriptor ${externalRef} no localizado en el almacenamiento comercial del servidor.`
       };
     }
 
