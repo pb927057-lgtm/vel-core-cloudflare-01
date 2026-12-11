@@ -7,7 +7,6 @@ import { jsonResponse, parseJsonBody } from '../../cloudflare/shared/http';
 import {
   getCurrentPricing,
   getPricingHistory,
-  hasD1PricingBinding,
   initializePricing,
   isValidCurrencyCode,
   PricingUnavailableError,
