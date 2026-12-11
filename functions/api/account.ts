@@ -33,6 +33,7 @@ import {
   type CloudflareEnv,
   type CloudflarePagesContext
 } from '../../cloudflare/shared/types';
+import { recordD1ContractAcceptance } from '../../cloudflare/shared/d1CommercialStore';
 
 export { OFFICIAL_CONTRACT_URL, OFFICIAL_CONTRACT_VERSION };
 
@@ -94,6 +95,27 @@ export async function defaultRecordContractAcceptance(
   const cleanUid = String(uid || '').trim();
   if (!cleanUid) {
     throw new Error('UID de usuario requerido para registrar el contrato.');
+  }
+
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  if (d1Db) {
+    const result = await recordD1ContractAcceptance(
+      d1Db,
+      cleanUid,
+      OFFICIAL_CONTRACT_VERSION,
+      OFFICIAL_CONTRACT_URL,
+      now
+    );
+    return {
+      alreadyExisted: result.alreadyExisted,
+      acceptance: {
+        uid: cleanUid,
+        versionContrato: OFFICIAL_CONTRACT_VERSION,
+        urlContrato: OFFICIAL_CONTRACT_URL,
+        aceptado: true,
+        fechaAceptacion: result.acceptedAt
+      }
+    };
   }
 
   const client = createFirestoreRestClient(env);
