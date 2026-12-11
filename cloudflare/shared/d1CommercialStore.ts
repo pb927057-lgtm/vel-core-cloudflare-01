@@ -351,3 +351,70 @@ export async function recordD1PreferenceIntent(
   ];
   await db.batch(statements);
 }
+
+
+/** Persist the current contract acceptance without storing account email or profile data. */
+export async function recordD1ContractAcceptance(
+  db: D1DatabaseBinding,
+  uid: string,
+  contractVersion: string,
+  contractUrl: string,
+  now: Date = new Date()
+): Promise<{
+  alreadyExisted: boolean;
+  acceptedAt: string;
+}> {
+  const existing = await db.prepare(`
+    SELECT accepted, contract_url, accepted_at
+    FROM contract_acceptances
+    WHERE uid = ? AND contract_version = ?
+    LIMIT 1
+  `).bind(uid, contractVersion).first<{
+    accepted: number;
+    contract_url: string;
+    accepted_at: string;
+  }>();
+
+  if (
+    Number(existing?.accepted) === 1 &&
+    existing?.contract_url === contractUrl &&
+    existing?.accepted_at &&
+    !Number.isNaN(Date.parse(existing.accepted_at))
+  ) {
+    return { alreadyExisted: true, acceptedAt: existing.accepted_at };
+  }
+
+  const acceptedAt = now.toISOString();
+  await db.prepare(`
+    INSERT INTO contract_acceptances (
+      uid, contract_version, contract_url, accepted, accepted_at, acceptance_method
+    ) VALUES (?, ?, ?, 1, ?, 'web')
+    ON CONFLICT(uid, contract_version) DO UPDATE SET
+      contract_url = excluded.contract_url,
+      accepted = 1,
+      accepted_at = excluded.accepted_at,
+      acceptance_method = excluded.acceptance_method
+  `).bind(uid, contractVersion, contractUrl, acceptedAt).run();
+
+  const verified = await db.prepare(`
+    SELECT accepted, contract_url, accepted_at
+    FROM contract_acceptances
+    WHERE uid = ? AND contract_version = ?
+    LIMIT 1
+  `).bind(uid, contractVersion).first<{
+    accepted: number;
+    contract_url: string;
+    accepted_at: string;
+  }>();
+
+  if (
+    Number(verified?.accepted) !== 1 ||
+    verified?.contract_url !== contractUrl ||
+    !verified?.accepted_at ||
+    Number.isNaN(Date.parse(verified.accepted_at))
+  ) {
+    throw new Error('No se pudo confirmar la persistencia de la aceptación contractual en D1.');
+  }
+
+  return { alreadyExisted: false, acceptedAt: verified.accepted_at };
+}
