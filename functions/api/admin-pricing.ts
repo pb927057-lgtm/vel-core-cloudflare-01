@@ -122,14 +122,6 @@ export async function handleAdminPricing(
     }
   }
 
-  if (request.method === 'POST' && hasD1PricingBinding(env)) {
-    return jsonResponse(409, {
-      success: false,
-      code: 'D1_DEVELOPMENT_READ_ONLY',
-      error: 'Las modificaciones de tarifas están deshabilitadas temporalmente en el entorno D1 de desarrollo.'
-    });
-  }
-
   if (request.method === 'POST') {
     const parsed = await parseJsonBody(request);
     if (!parsed.ok) {
