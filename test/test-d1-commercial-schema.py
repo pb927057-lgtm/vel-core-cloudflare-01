@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATION = ROOT / "migrations" / "0001_commercial_core.sql"
+MIGRATIONS = [ROOT / "migrations" / "0001_commercial_core.sql", ROOT / "migrations" / "0002_payment_processing_token.sql"]
 
 
 class CommercialSchemaTests(unittest.TestCase):
@@ -13,7 +13,7 @@ class CommercialSchemaTests(unittest.TestCase):
     def setUpClass(cls):
         cls.db = sqlite3.connect(":memory:")
         cls.db.execute("PRAGMA foreign_keys = ON")
-        cls.db.executescript(MIGRATION.read_text(encoding="utf-8"))
+        for migration in MIGRATIONS:\n            cls.db.executescript(migration.read_text(encoding="utf-8"))
 
     @classmethod
     def tearDownClass(cls):
@@ -33,7 +33,7 @@ class CommercialSchemaTests(unittest.TestCase):
             "SELECT name FROM sqlite_master WHERE type='index'"
         )}
         self.assertIn("idx_vel_subscribers_mp_preapproval", indexes)
-        self.assertIn("idx_processed_payments_uid", indexes)
+        self.assertIn("idx_processed_payments_uid", indexes)\n        self.assertIn("idx_processed_payments_processing_token", indexes)\n        columns = {r[1] for r in self.db.execute("PRAGMA table_info(processed_payments)")}\n        self.assertIn("processing_token", columns)
         self.assertIn("idx_processed_payments_preference", indexes)
         self.assertIn("idx_commercial_pricing_history_updated_at", indexes)
         self.assertIn("idx_payment_webhook_events_resource", indexes)
