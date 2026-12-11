@@ -7,9 +7,9 @@
 - Base D1 de desarrollo: `vel-commercial-dev`.
 - Database ID de desarrollo: `5b0a680a-8dee-497b-94e2-008aa59de3ee`.
 - Binding del entorno nombrado: `VEL_DB`.
-- Variable de protección del entorno de desarrollo: `VEL_COMMERCIAL_D1_READ_ONLY=true`.
+- Variable que mantiene solo las escrituras de tarifas bloqueadas en desarrollo: `VEL_D1_PRICING_READ_ONLY=true`.
 
-La configuración D1 está declarada únicamente dentro de `env.dev`. El entorno raíz conserva el nombre `vel-core-cloudflare-01` y no recibe el binding D1 de desarrollo. No se debe reutilizar `vel-commercial-dev` como base comercial de producción.
+La configuración D1 está declarada únicamente dentro de `env.dev`. La variable `VEL_D1_PRICING_READ_ONLY=true` bloquea las escrituras de tarifas en ese entorno; los secretos de Mercado Pago y Firebase no están configurados allí. El entorno raíz conserva el nombre `vel-core-cloudflare-01` y no recibe el binding D1 de desarrollo. No se debe reutilizar `vel-commercial-dev` como base comercial de producción.
 
 Los secretos de Cloudflare no se heredan entre entornos. No copiar secretos productivos al Worker de desarrollo.
 
@@ -23,7 +23,7 @@ La migración nueva `migrations/0002_payment_processing_token.sql` agrega tokens
 
 La rama `work/d1-commercial-payments` incorpora:
 
-- Lectura y administración de tarifas D1. El entorno de desarrollo permanece protegido contra escrituras mediante `VEL_COMMERCIAL_D1_READ_ONLY`.
+- Lectura y administración de tarifas D1. El entorno de desarrollo permanece protegido contra escrituras mediante `VEL_D1_PRICING_READ_ONLY`.
 - Lectura, creación y actualización de registros comerciales de suscriptores en D1.
 - Registro de aceptación contractual en `contract_acceptances`.
 - Creación de preferencias Checkout Pro en `payment_preferences`.
