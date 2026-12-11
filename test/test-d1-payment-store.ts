@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { createD1PaymentTransactionStore } from '../cloudflare/shared/d1CommercialStore';
+import {
+  createD1PaymentTransactionStore,
+  upsertD1Subscriber
+} from '../cloudflare/shared/d1CommercialStore';
 import {
   D1PaymentWriteConflictError,
   processVerifiedPaymentAtomic,
@@ -113,6 +116,17 @@ async function main() {
   assert.match(mock.statements[1].query, /UPDATE vel_subscribers/);
   assert.match(mock.statements[1].query, /processing_token/);
   assert.match(mock.statements[2].query, /UPDATE payment_preferences/);
+
+  await upsertD1Subscriber(mock.db, 'firebase-uid-d1', {
+    bajaSolicitadaEl: '2026-12-11T13:00:00.000Z'
+  }, true);
+  const mergeQuery = mock.statements[mock.statements.length - 1].query;
+  const mergeAssignments = mergeQuery.split('DO UPDATE SET')[1] || '';
+  assert.doesNotMatch(
+    mergeAssignments,
+    /status\\s*=/,
+    'A partial subscriber merge must not reset the existing commercial status'
+  );
 
   const conflictMock = makeD1Mock(0);
   const conflictStore = createD1PaymentTransactionStore(conflictMock.db);
