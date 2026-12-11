@@ -36,6 +36,7 @@ export async function handleCancelSubscription(
   deps: CancelSubscriptionDeps = {}
 ): Promise<Response> {
   const { request, env = {} } = context;
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
 
   if (request.method !== 'POST') {
     return jsonResponse(405, {
@@ -74,7 +75,7 @@ export async function handleCancelSubscription(
   }
 
   const checkDbCreds = deps.hasDbCredentials || hasFirebaseAdminCredentials;
-  if (!checkDbCreds(env)) {
+  if (!d1Db && !checkDbCreds(env)) {
     const pending = getFirebaseAdminPendingConfigResponse(env);
     return jsonResponse(503, {
       success: false,
@@ -88,7 +89,6 @@ export async function handleCancelSubscription(
   const uid = tokenCheck.uid;
 
   try {
-    const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
     const getSubscriberFn =
       deps.getSubscriber ||
       (d1Db
