@@ -124,7 +124,7 @@ async function main() {
   const mergeAssignments = mergeQuery.split('DO UPDATE SET')[1] || '';
   assert.doesNotMatch(
     mergeAssignments,
-    /status\\s*=/,
+    /status\s*=/,
     'A partial subscriber merge must not reset the existing commercial status'
   );
 
