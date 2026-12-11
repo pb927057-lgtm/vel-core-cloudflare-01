@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { createD1PaymentTransactionStore } from '../cloudflare/shared/d1CommercialStore';
+import {
+  D1PaymentWriteConflictError,
+  processVerifiedPaymentAtomic,
+  type VerifiedMercadoPagoPayment
+} from '../cloudflare/shared/paymentRenewalService';
+import type { D1DatabaseBinding, D1PreparedStatementBinding } from '../cloudflare/shared/types';
+
+interface CapturedStatement {
+  query: string;
+  values: unknown[];
+}
+
+function makeD1Mock(firstWriteChanges = 1) {
+  const statements: CapturedStatement[] = [];
+  const subscriberRow = {
+    uid: 'firebase-uid-d1',
+    status: 'pendiente_pago',
+    plan: 'Suscripción mensual VEL',
+    fecha_alta: '2026-12-11T00:00:00.000Z',
+    vence_el: null,
+    modalidad_comercial: 'manual_30d',
+    mp_preference_id: 'pref-d1-001',
+    mp_external_reference: 'firebase-uid-d1',
+    precio_contratado: null,
+    moneda: 'ARS'
+  };
+  const preferenceRow = {
+    preference_id: 'pref-d1-001',
+    uid: 'firebase-uid-d1',
+    amount: 500,
+    currency_id: 'ARS',
+    is_historical_price: 0,
+    commercial_modality: 'manual_30d',
+    status: 'created',
+    created_at: '2026-12-11T00:00:00.000Z'
+  };
+
+  const db: D1DatabaseBinding = {
+    prepare(query: string): D1PreparedStatementBinding {
+      const captured: CapturedStatement = { query, values: [] };
+      const statement: any = {
+        bind(...values: unknown[]) {
+          captured.values = values;
+          return statement;
+        },
+        async first<T>() {
+          if (query.includes('FROM vel_subscribers')) return subscriberRow as T;
+          if (query.includes('FROM payment_preferences')) return preferenceRow as T;
+          return null;
+        },
+        async all<T>() {
+          return { results: [] as T[], success: true };
+        },
+        async run<T>() {
+          return { success: true, meta: { changes: 1 } };
+        }
+      };
+      statements.push(captured);
+      return statement;
+    },
+    async batch<T>(batchStatements: D1PreparedStatementBinding[]) {
+      return batchStatements.map((_, index) => ({
+        success: true,
+        meta: { changes: index === 0 ? firstWriteChanges : 1 }
+      })) as T[];
+    },
+    async exec() {
+      return { count: 0 };
+    }
+  };
+
+  return { db, statements };
+}
+
+const payment: VerifiedMercadoPagoPayment = {
+  id: 'mp-payment-d1-001',
+  status: 'approved',
+  external_reference: 'firebase-uid-d1',
+  transaction_amount: 500,
+  transaction_amount_refunded: 0,
+  currency_id: 'ARS',
+  payment_method_id: 'visa',
+  payment_type_id: 'credit_card',
+  date_approved: '2026-12-11T12:00:00.000Z',
+  preference_id: 'pref-d1-001'
+};
+
+const pricing = {
+  monto: 500,
+  moneda: 'ARS',
+  periodicidad: 'mensual' as const,
+  actualizadoEl: '2026-12-11T00:00:00.000Z'
+};
+
+async function main() {
+  const mock = makeD1Mock(1);
+  const store = createD1PaymentTransactionStore(mock.db);
+  const result = await processVerifiedPaymentAtomic(
+    store,
+    payment,
+    pricing,
+    new Date('2026-12-11T12:01:00.000Z')
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.grantedDays, 30);
+  assert.equal(result.newEstado, 'activo');
+  assert.equal(mock.statements.length, 3, 'D1 must queue payment, subscriber and preference writes');
+  assert.match(mock.statements[0].query, /INSERT INTO processed_payments/);
+  assert.match(mock.statements[0].query, /processing_token/);
+  assert.match(mock.statements[1].query, /UPDATE vel_subscribers/);
+  assert.match(mock.statements[1].query, /processing_token/);
+  assert.match(mock.statements[2].query, /UPDATE payment_preferences/);
+
+  const conflictMock = makeD1Mock(0);
+  const conflictStore = createD1PaymentTransactionStore(conflictMock.db);
+  await assert.rejects(
+    () => processVerifiedPaymentAtomic(
+      conflictStore,
+      payment,
+      pricing,
+      new Date('2026-12-11T12:01:00.000Z')
+    ),
+    (error: unknown) =>
+      error instanceof D1PaymentWriteConflictError &&
+      error.code === 'D1_PAYMENT_WRITE_CONFLICT'
+  );
+
+  console.log('✓ D1 payment transaction writes are batched and guarded by processing_token.');
+  console.log('✓ A concurrent duplicate write is rejected for safe webhook retry.');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
