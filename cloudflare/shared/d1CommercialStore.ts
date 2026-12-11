@@ -285,6 +285,62 @@ export function createD1PaymentTransactionStore(db: D1DatabaseBinding): PaymentT
   };
 }
 
+/** Insert or merge a subscriber row while keeping the Firebase UID as its only account key. */
+export async function upsertD1Subscriber(
+  db: D1DatabaseBinding,
+  uid: string,
+  record: Partial<SuscriptorAdminRecord>,
+  merge = true
+): Promise<void> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) throw new Error('UID requerido para guardar el suscriptor en D1.');
+
+  const normalized = { ...record, uid: cleanUid, estado: record.estado ?? 'pendiente_pago' };
+  const columns = ['uid'];
+  const values: unknown[] = [cleanUid];
+  for (const [key, column] of Object.entries(SUBSCRIBER_COLUMNS)) {
+    if (Object.prototype.hasOwnProperty.call(normalized, key)) {
+      columns.push(column);
+      values.push(toSqlValue((normalized as Record<string, unknown>)[key]));
+    }
+  }
+  columns.push('created_at', 'updated_at');
+  values.push(new Date().toISOString(), new Date().toISOString());
+
+  const updates = columns
+    .filter((column) => column !== 'uid' && column !== 'created_at')
+    .map((column) => `${column} = excluded.${column}`);
+  const conflictClause = merge
+    ? `ON CONFLICT(uid) DO UPDATE SET ${updates.join(', ')}`
+    : 'ON CONFLICT(uid) DO NOTHING';
+
+  await db.prepare(
+    `INSERT INTO vel_subscribers (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')}) ${conflictClause}`
+  ).bind(...values).run();
+}
+
+/** Update an existing D1 subscriber without silently creating a partial account. */
+export async function updateD1Subscriber(
+  db: D1DatabaseBinding,
+  uid: string,
+  patch: Partial<SuscriptorAdminRecord>
+): Promise<void> {
+  const assignments: string[] = [];
+  const values: unknown[] = [];
+  for (const [key, column] of Object.entries(SUBSCRIBER_COLUMNS)) {
+    if (Object.prototype.hasOwnProperty.call(patch, key)) {
+      assignments.push(`${column} = ?`);
+      values.push(toSqlValue((patch as Record<string, unknown>)[key]));
+    }
+  }
+  if (!assignments.length) return;
+  assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+  values.push(uid);
+  await db.prepare(
+    `UPDATE vel_subscribers SET ${assignments.join(', ')} WHERE uid = ?`
+  ).bind(...values).run();
+}
+
 /** Read-only subscriber lookup used by authenticated commercial endpoints. */
 export async function getD1Subscriber(
   db: D1DatabaseBinding,
