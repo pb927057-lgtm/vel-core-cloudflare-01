@@ -45,6 +45,8 @@ jobs:
         run: npx tsx test/test-worker-env-binding.ts
       - name: Validate D1 commercial schema
         run: python3 test/test-d1-commercial-schema.py
+      - name: D1 payment transaction store tests
+        run: npx tsx test/test-d1-payment-store.ts
       - name: PWA manifest and service worker validation
         run: |
           node --check public/sw.js
