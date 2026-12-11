@@ -3,7 +3,8 @@ import type {
   D1PreparedStatementBinding,
   PagoProcesadoRecord,
   PreferenciaPagoRecord,
-  SuscriptorAdminRecord
+  SuscriptorAdminRecord,
+  WebhookEventRecord
 } from './types';
 import type {
   AtomicRenewalContext,
@@ -473,4 +474,96 @@ export async function recordD1ContractAcceptance(
   }
 
   return { alreadyExisted: false, acceptedAt: verified.accepted_at };
+}
+
+
+/** Read a previously received Mercado Pago event from D1. */
+export async function getD1WebhookEvent(
+  db: D1DatabaseBinding,
+  eventId: string
+): Promise<WebhookEventRecord | null> {
+  const row = await db.prepare(`
+    SELECT event_id, received_at, event_type, action, resource_id,
+           processed, resolved_status, external_reference
+    FROM payment_webhook_events WHERE event_id = ? LIMIT 1
+  `).bind(eventId).first<D1Row>();
+  if (!row) return null;
+  return {
+    eventId: String(row.event_id),
+    receivedAt: String(row.received_at),
+    type: String(row.event_type),
+    action: row.action == null ? undefined : String(row.action),
+    resourceId: String(row.resource_id),
+    processed: Number(row.processed) === 1,
+    statusResolved: row.resolved_status == null ? undefined : String(row.resolved_status),
+    externalReference: row.external_reference == null ? null : String(row.external_reference)
+  };
+}
+
+/** Check whether a payment has already been handled by the Checkout Pro webhook. */
+export async function hasD1ProcessedPayment(
+  db: D1DatabaseBinding,
+  paymentId: string
+): Promise<boolean> {
+  const row = await db.prepare(
+    'SELECT payment_id FROM processed_payments WHERE payment_id = ? LIMIT 1'
+  ).bind(paymentId).first<{ payment_id: string }>();
+  return Boolean(row?.payment_id);
+}
+
+/**
+ * Atomically records a legacy Preapproval event and its optional subscriber
+ * update. The event token prevents duplicate concurrent deliveries from
+ * applying a stale status update twice.
+ */
+export async function recordD1PreapprovalWebhookEvent(
+  db: D1DatabaseBinding,
+  event: WebhookEventRecord,
+  subscriberUid: string | null,
+  subscriberPatch: Partial<SuscriptorAdminRecord> | null
+): Promise<boolean> {
+  const token = globalThis.crypto.randomUUID();
+  const statements: D1PreparedStatementBinding[] = [
+    db.prepare(`
+      INSERT INTO payment_webhook_events (
+        event_id, received_at, event_type, action, resource_id, processed,
+        resolved_status, external_reference, processing_token
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(event_id) DO NOTHING
+    `).bind(
+      event.eventId, event.receivedAt, event.type, event.action ?? null,
+      event.resourceId, event.processed ? 1 : 0, event.statusResolved ?? null,
+      event.externalReference ?? null, token
+    )
+  ];
+
+  if (subscriberUid && subscriberPatch) {
+    const assignments: string[] = [];
+    const values: unknown[] = [];
+    for (const [key, column] of Object.entries(SUBSCRIBER_COLUMNS)) {
+      if (Object.prototype.hasOwnProperty.call(subscriberPatch, key)) {
+        assignments.push(`${column} = ?`);
+        values.push(toSqlValue((subscriberPatch as Record<string, unknown>)[key]));
+      }
+    }
+    if (assignments.length) {
+      assignments.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
+      values.push(
+        subscriberUid,
+        event.eventId,
+        token
+      );
+      statements.push(db.prepare(`
+        UPDATE vel_subscribers SET ${assignments.join(', ')}
+        WHERE uid = ?
+          AND EXISTS (
+            SELECT 1 FROM payment_webhook_events
+            WHERE event_id = ? AND processing_token = ?
+          )
+      `).bind(...values));
+    }
+  }
+
+  const results = await db.batch(statements);
+  return changesFrom(results?.[0]) !== 0;
 }
