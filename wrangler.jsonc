@@ -38,6 +38,9 @@
     "dev": {
       "name": "vel-dev-build",
       "workers_dev": true,
+      "vars": {
+        "VEL_COMMERCIAL_D1_READ_ONLY": "true"
+      },
       "assets": {
         "directory": "./dist",
         "binding": "ASSETS",
