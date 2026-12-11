@@ -34,7 +34,7 @@ export function hasD1PricingBinding(env: CloudflareEnv = {}): boolean {
 
 /** Development D1 databases remain read-only until explicitly promoted. */
 export function isD1PricingReadOnly(env: CloudflareEnv = {}): boolean {
-  const flag = String(env.VEL_COMMERCIAL_D1_READ_ONLY ?? '').trim().toLowerCase();
+  const flag = String(env.VEL_D1_PRICING_READ_ONLY ?? '').trim().toLowerCase();
   return flag === 'true' || env.D1_DEV_BINDING !== undefined;
 }
 
