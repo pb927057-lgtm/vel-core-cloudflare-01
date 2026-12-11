@@ -10,7 +10,7 @@
  * No escribe, actualiza ni elimina datos en Firebase/Firestore.
  */
 import { applicationDefault, initializeApp } from 'firebase-admin/app';
-import { FieldPath, getFirestore } from 'firebase-admin/firestore';
+import { getFirestore } from 'firebase-admin/firestore';
 
 const projectId =
   process.env.FIREBASE_PROJECT_ID ||
