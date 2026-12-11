@@ -7,6 +7,8 @@ import { jsonResponse, parseJsonBody } from '../../cloudflare/shared/http';
 import {
   getCurrentPricing,
   getPricingHistory,
+  hasD1PricingBinding,
+  isD1PricingReadOnly,
   initializePricing,
   isValidCurrencyCode,
   PricingUnavailableError,
@@ -119,6 +121,14 @@ export async function handleAdminPricing(
         error: err?.message || 'Error consultando la configuración comercial vigente en Firestore.'
       });
     }
+  }
+
+  if (request.method === 'POST' && hasD1PricingBinding(env) && isD1PricingReadOnly(env)) {
+    return jsonResponse(409, {
+      success: false,
+      code: 'D1_DEVELOPMENT_READ_ONLY',
+      error: 'Las modificaciones de tarifas están deshabilitadas temporalmente en el entorno D1 de desarrollo.'
+    });
   }
 
   if (request.method === 'POST') {
