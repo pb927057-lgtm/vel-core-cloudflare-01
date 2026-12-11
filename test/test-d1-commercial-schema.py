@@ -13,7 +13,8 @@ class CommercialSchemaTests(unittest.TestCase):
     def setUpClass(cls):
         cls.db = sqlite3.connect(":memory:")
         cls.db.execute("PRAGMA foreign_keys = ON")
-        for migration in MIGRATIONS:\n            cls.db.executescript(migration.read_text(encoding="utf-8"))
+        for migration in MIGRATIONS:
+            cls.db.executescript(migration.read_text(encoding="utf-8"))
 
     @classmethod
     def tearDownClass(cls):
