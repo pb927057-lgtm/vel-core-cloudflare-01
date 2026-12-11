@@ -173,9 +173,6 @@ export async function initializePricing(
   env: CloudflareEnv = {},
   clientOverride?: FirestoreRestClient
 ): Promise<{ created: boolean; alreadyInitialized: boolean; pricing: PricingConfig }> {
-  if (hasD1PricingBinding(env)) {
-    throw new Error('Las escrituras comerciales están deshabilitadas en el entorno D1 de desarrollo.');
-  }
   const monto = Number(montoInicial);
   const moneda = String(monedaInicial || '').toUpperCase().trim();
 
@@ -184,6 +181,55 @@ export async function initializePricing(
   }
   if (!isValidCurrencyCode(moneda)) {
     throw new Error('La moneda inicial debe ser un código ISO de 3 letras válido (ej. ARS).');
+  }
+
+  if (hasD1PricingBinding(env)) {
+    const db = getD1PricingDatabase(env);
+    const existingRow = await db.prepare(
+      'SELECT amount, currency, periodicity, updated_at, updated_by, change_reason FROM commercial_pricing WHERE singleton_id = 1 LIMIT 1'
+    ).first<D1PricingRow>();
+    if (existingRow) {
+      return {
+        created: false,
+        alreadyInitialized: true,
+        pricing: mapD1PricingRow(existingRow)
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const historyId = globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    const initialConfig: PricingConfig = {
+      monto,
+      moneda,
+      periodicidad: 'mensual',
+      actualizadoEl: nowIso,
+      actualizadoPor: adminEmail,
+      motivoCambio: motivoCambio || 'Inicialización comercial de tarifa vigente'
+    };
+    const results = await db.batch([
+      db.prepare(`
+        INSERT INTO commercial_pricing
+          (singleton_id, amount, currency, periodicity, updated_at, updated_by, change_reason)
+        VALUES (1, ?, ?, 'mensual', ?, ?, ?)
+        ON CONFLICT(singleton_id) DO NOTHING
+      `).bind(monto, moneda, nowIso, adminEmail, initialConfig.motivoCambio),
+      db.prepare(`
+        INSERT INTO commercial_pricing_history
+          (id, amount, currency, periodicity, updated_at, updated_by, change_reason, timestamp)
+        SELECT ?, amount, currency, periodicity, updated_at, updated_by, change_reason, ?
+        FROM commercial_pricing
+        WHERE singleton_id = 1 AND updated_at = ? AND updated_by = ?
+      `).bind(historyId, nowIso, nowIso, adminEmail)
+    ]);
+    const changes = (results?.[0] as any)?.meta?.changes;
+    if (changes === 0) {
+      const winner = await db.prepare(
+        'SELECT amount, currency, periodicity, updated_at, updated_by, change_reason FROM commercial_pricing WHERE singleton_id = 1 LIMIT 1'
+      ).first<D1PricingRow>();
+      if (!winner) throw new Error('No se pudo inicializar la tarifa comercial en D1.');
+      return { created: false, alreadyInitialized: true, pricing: mapD1PricingRow(winner) };
+    }
+    return { created: true, alreadyInitialized: false, pricing: initialConfig };
   }
 
   const client = clientOverride || createFirestoreRestClient(env);
@@ -245,9 +291,6 @@ export async function updatePricing(
   env: CloudflareEnv = {},
   clientOverride?: FirestoreRestClient
 ): Promise<PricingConfig> {
-  if (hasD1PricingBinding(env)) {
-    throw new Error('Las escrituras comerciales están deshabilitadas en el entorno D1 de desarrollo.');
-  }
   const monto = Number(nuevoMonto);
   const moneda = String(nuevaMoneda || '').toUpperCase().trim();
   if (!Number.isFinite(monto) || monto <= 0) {
@@ -255,6 +298,52 @@ export async function updatePricing(
   }
   if (!isValidCurrencyCode(moneda)) {
     throw new Error('La moneda debe ser un código ISO de 3 letras válido (ej. ARS).');
+  }
+
+  if (hasD1PricingBinding(env)) {
+    const db = getD1PricingDatabase(env);
+    const existing = await db.prepare(
+      'SELECT singleton_id FROM commercial_pricing WHERE singleton_id = 1 LIMIT 1'
+    ).first<{ singleton_id: number }>();
+    if (!existing) {
+      throw new PricingUnavailableError(
+        'La tarifa D1 todavía no fue inicializada por un administrador.',
+        'not_configured'
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const historyId = globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    const reason = motivoCambio || 'Actualización comercial de tarifa';
+    const results = await db.batch([
+      db.prepare(`
+        UPDATE commercial_pricing
+        SET amount = ?, currency = ?, updated_at = ?, updated_by = ?, change_reason = ?
+        WHERE singleton_id = 1
+      `).bind(monto, moneda, nowIso, adminEmail, reason),
+      db.prepare(`
+        INSERT INTO commercial_pricing_history
+          (id, amount, currency, periodicity, updated_at, updated_by, change_reason, timestamp)
+        SELECT ?, amount, currency, periodicity, updated_at, updated_by, change_reason, ?
+        FROM commercial_pricing
+        WHERE singleton_id = 1 AND updated_at = ? AND updated_by = ? AND change_reason = ?
+      `).bind(historyId, nowIso, nowIso, adminEmail, reason)
+    ]);
+    const changes = (results?.[0] as any)?.meta?.changes;
+    if (changes === 0) {
+      throw new PricingUnavailableError(
+        'No se pudo confirmar la actualización de la tarifa en D1.',
+        'd1_error'
+      );
+    }
+    return {
+      monto,
+      moneda,
+      periodicidad: 'mensual',
+      actualizadoEl: nowIso,
+      actualizadoPor: adminEmail,
+      motivoCambio: reason
+    };
   }
 
   const client = clientOverride || createFirestoreRestClient(env);
