@@ -32,6 +32,12 @@ export function hasD1PricingBinding(env: CloudflareEnv = {}): boolean {
   return env.VEL_DB !== undefined || env.D1_DEV_BINDING !== undefined;
 }
 
+/** Development D1 databases remain read-only until explicitly promoted. */
+export function isD1PricingReadOnly(env: CloudflareEnv = {}): boolean {
+  const flag = String(env.VEL_COMMERCIAL_D1_READ_ONLY ?? '').trim().toLowerCase();
+  return flag === 'true' || env.D1_DEV_BINDING !== undefined;
+}
+
 function getD1PricingDatabase(env: CloudflareEnv) {
   const db = env.VEL_DB ?? env.D1_DEV_BINDING;
   if (!db || typeof db.prepare !== 'function') {
@@ -184,6 +190,9 @@ export async function initializePricing(
   }
 
   if (hasD1PricingBinding(env)) {
+    if (isD1PricingReadOnly(env)) {
+      throw new Error('Las escrituras comerciales están deshabilitadas en el entorno D1 de desarrollo.');
+    }
     const db = getD1PricingDatabase(env);
     const existingRow = await db.prepare(
       'SELECT amount, currency, periodicity, updated_at, updated_by, change_reason FROM commercial_pricing WHERE singleton_id = 1 LIMIT 1'
@@ -301,6 +310,9 @@ export async function updatePricing(
   }
 
   if (hasD1PricingBinding(env)) {
+    if (isD1PricingReadOnly(env)) {
+      throw new Error('Las escrituras comerciales están deshabilitadas en el entorno D1 de desarrollo.');
+    }
     const db = getD1PricingDatabase(env);
     const existing = await db.prepare(
       'SELECT singleton_id FROM commercial_pricing WHERE singleton_id = 1 LIMIT 1'
