@@ -49,7 +49,7 @@ import { handleRevokeDevice } from '../functions/api/revoke-device';
 import { handleVerifyDeviceToken } from '../functions/api/verify-device-token';
 import { handleGetPricing } from '../functions/api/get-pricing';
 import { handleAdminPricing } from '../functions/api/admin-pricing';
-import { getPricingHistory } from '../cloudflare/shared/pricingService';
+import { getPricingHistory, updatePricing } from '../cloudflare/shared/pricingService';
 import {
   defaultHasAcceptedContract,
   handleCreatePreference
@@ -1067,6 +1067,34 @@ async function main() {
     assert.equal(d1AdminPost.status, 409);
     assert.equal((await d1AdminPost.json()).code, 'D1_DEVELOPMENT_READ_ONLY');
     assert.equal(d1WriteAttempted, false, 'D1 development writes must remain disabled');
+
+    let productionD1BatchCalls = 0;
+    const productionD1Env: CloudflareEnv = {
+      VEL_DB: {
+        prepare(query: string) {
+          const statement: any = {
+            bind(..._values: unknown[]) { return statement; },
+            async first() { return query.includes('SELECT singleton_id') ? { singleton_id: 1 } : null; },
+            async all() { return { results: [], success: true }; },
+            async run() { return { success: true, meta: { changes: 1 } }; }
+          };
+          return statement;
+        },
+        async batch(statements: unknown[]) {
+          productionD1BatchCalls++;
+          return statements.map(() => ({ success: true, meta: { changes: 1 } }));
+        }
+      } as any
+    };
+    const productionD1Pricing = await updatePricing(
+      900,
+      'ARS',
+      'admin@vel.com',
+      'Validación de escritura D1 en entorno promovido',
+      productionD1Env
+    );
+    assert.equal(productionD1Pricing.monto, 900);
+    assert.equal(productionD1BatchCalls, 1, 'Promoted D1 must write current pricing and history atomically');
 
     const emptyD1Env: CloudflareEnv = {
       D1_DEV_BINDING: makeD1PricingMock(null) as any
