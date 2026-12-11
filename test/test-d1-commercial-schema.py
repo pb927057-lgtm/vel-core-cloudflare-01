@@ -34,7 +34,16 @@ class CommercialSchemaTests(unittest.TestCase):
             "SELECT name FROM sqlite_master WHERE type='index'"
         )}
         self.assertIn("idx_vel_subscribers_mp_preapproval", indexes)
-        self.assertIn("idx_processed_payments_uid", indexes)\n        self.assertIn("idx_processed_payments_processing_token", indexes)\n        columns = {r[1] for r in self.db.execute("PRAGMA table_info(processed_payments)")}\n        self.assertIn("processing_token", columns)
+        self.assertIn("idx_processed_payments_uid", indexes)
+        self.assertIn("idx_processed_payments_processing_token", indexes)
+        self.assertIn("idx_payment_webhook_events_processing_token", indexes)
+        payment_columns = {r[1] for r in self.db.execute("PRAGMA table_info(processed_payments)")}
+        event_columns = {r[1] for r in self.db.execute("PRAGMA table_info(payment_webhook_events)")}
+        self.assertIn("processing_token", payment_columns)
+        self.assertIn("processing_token", event_columns)
+        self.assertIn("idx_processed_payments_processing_token", indexes)
+        columns = {r[1] for r in self.db.execute("PRAGMA table_info(processed_payments)")}
+        self.assertIn("processing_token", columns)
         self.assertIn("idx_processed_payments_preference", indexes)
         self.assertIn("idx_commercial_pricing_history_updated_at", indexes)
         self.assertIn("idx_payment_webhook_events_resource", indexes)
