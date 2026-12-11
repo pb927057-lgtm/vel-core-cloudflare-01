@@ -296,21 +296,28 @@ export async function upsertD1Subscriber(
   const cleanUid = String(uid || '').trim();
   if (!cleanUid) throw new Error('UID requerido para guardar el suscriptor en D1.');
 
-  const normalized = { ...record, uid: cleanUid, estado: record.estado ?? 'pendiente_pago' };
+  const insertRecord = {
+    ...record,
+    uid: cleanUid,
+    estado: record.estado ?? 'pendiente_pago'
+  };
   const columns = ['uid'];
   const values: unknown[] = [cleanUid];
   for (const [key, column] of Object.entries(SUBSCRIBER_COLUMNS)) {
-    if (Object.prototype.hasOwnProperty.call(normalized, key)) {
+    if (Object.prototype.hasOwnProperty.call(insertRecord, key)) {
       columns.push(column);
-      values.push(toSqlValue((normalized as Record<string, unknown>)[key]));
+      values.push(toSqlValue((insertRecord as Record<string, unknown>)[key]));
     }
   }
   columns.push('created_at', 'updated_at');
   values.push(new Date().toISOString(), new Date().toISOString());
 
-  const updates = columns
-    .filter((column) => column !== 'uid' && column !== 'created_at')
-    .map((column) => `${column} = excluded.${column}`);
+  // For merge updates, only fields explicitly present in the patch may change.
+  // The insert-only default status must never reset an existing subscriber.
+  const updates = Object.entries(SUBSCRIBER_COLUMNS)
+    .filter(([key]) => Object.prototype.hasOwnProperty.call(record, key))
+    .map(([, column]) => `${column} = excluded.${column}`);
+  updates.push('updated_at = excluded.updated_at');
   const conflictClause = merge
     ? `ON CONFLICT(uid) DO UPDATE SET ${updates.join(', ')}`
     : 'ON CONFLICT(uid) DO NOTHING';
