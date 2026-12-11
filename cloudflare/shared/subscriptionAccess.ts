@@ -188,7 +188,7 @@ export async function resolveLiveSubscriptionStatus(
       venceEl: null,
       verification: 'unavailable',
       reason:
-        'No se pudo comprobar tu suscripción en Firestore en este momento. Las vinculaciones locales se conservan; reintenta manualmente.'
+        'No se pudo comprobar tu suscripción en el almacenamiento comercial del servidor. Las vinculaciones locales se conservan; reintenta manualmente.'
     };
   }
 }
