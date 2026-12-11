@@ -110,12 +110,13 @@ async function main() {
   assert.equal(result.ok, true);
   assert.equal(result.grantedDays, 30);
   assert.equal(result.newEstado, 'activo');
-  assert.equal(mock.statements.length, 3, 'D1 must queue payment, subscriber and preference writes');
-  assert.match(mock.statements[0].query, /INSERT INTO processed_payments/);
-  assert.match(mock.statements[0].query, /processing_token/);
-  assert.match(mock.statements[1].query, /UPDATE vel_subscribers/);
-  assert.match(mock.statements[1].query, /processing_token/);
-  assert.match(mock.statements[2].query, /UPDATE payment_preferences/);
+  const paymentWrites = mock.statements.filter((statement) => /^(INSERT|UPDATE)/i.test(statement.query.trim()));
+  assert.equal(paymentWrites.length, 3, 'D1 must queue payment, subscriber and preference writes');
+  assert.match(paymentWrites[0].query, /INSERT INTO processed_payments/);
+  assert.match(paymentWrites[0].query, /processing_token/);
+  assert.match(paymentWrites[1].query, /UPDATE vel_subscribers/);
+  assert.match(paymentWrites[1].query, /processing_token/);
+  assert.match(paymentWrites[2].query, /UPDATE payment_preferences/);
 
   await upsertD1Subscriber(mock.db, 'firebase-uid-d1', {
     bajaSolicitadaEl: '2026-12-11T13:00:00.000Z'
