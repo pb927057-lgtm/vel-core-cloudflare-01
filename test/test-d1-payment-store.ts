@@ -46,8 +46,8 @@ function makeD1Mock(firstWriteChanges = 1) {
           return statement;
         },
         async first<T>() {
-          if (query.includes('FROM vel_subscribers')) return subscriberRow as T;
-          if (query.includes('FROM payment_preferences')) return preferenceRow as T;
+          if (query.includes('FROM vel_subscribers')) return subscriberRow as unknown as T;
+          if (query.includes('FROM payment_preferences')) return preferenceRow as unknown as T;
           return null;
         },
         async all<T>() {
