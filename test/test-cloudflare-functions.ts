@@ -1009,7 +1009,7 @@ async function main() {
     });
     const d1Env: CloudflareEnv = {
       VEL_DB: makeD1PricingMock(d1CurrentRow, d1HistoryRows) as any,
-      VEL_COMMERCIAL_D1_READ_ONLY: 'true'
+      VEL_D1_PRICING_READ_ONLY: 'true'
     };
 
     const d1PublicPrice = await handleGetPricing({
