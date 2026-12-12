@@ -646,6 +646,8 @@ export async function recordD1PreapprovalWebhookEvent(
       statements.push(db.prepare(`
         UPDATE vel_subscribers SET ${assignments.join(', ')}
         WHERE uid = ?
+          AND baja_solicitada_el IS NULL
+          AND status != 'cancelado'
           AND EXISTS (
             SELECT 1 FROM payment_webhook_events
             WHERE event_id = ? AND processing_token = ?
