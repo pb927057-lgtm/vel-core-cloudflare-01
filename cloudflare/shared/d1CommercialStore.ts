@@ -205,7 +205,11 @@ export function createD1PaymentTransactionStore(db: D1DatabaseBinding): PaymentT
               payment_method_id, payment_type_id, transaction_amount, currency_id,
               date_approved, applied_at, previous_vence_el, new_vence_el,
               processed_at, processing_token
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+              WHERE EXISTS (
+                SELECT 1 FROM vel_subscribers
+                WHERE uid = ? AND baja_solicitada_el IS NULL AND status != 'cancelado'
+              )
             ON CONFLICT DO NOTHING
           `).bind(
             record.paymentId, record.uid, record.preferenceId ?? null, record.status,
@@ -214,7 +218,7 @@ export function createD1PaymentTransactionStore(db: D1DatabaseBinding): PaymentT
             record.paymentMethodId ?? null, record.paymentTypeId ?? null,
             record.transactionAmount, record.currencyId, record.dateApproved,
             record.appliedAt ?? null, record.previousVenceEl, record.newVenceEl,
-            record.processedAt, processingToken
+            record.processedAt, processingToken, record.uid
           ));
         },
         updateProcessedPayment(paymentId, patch) {
@@ -252,6 +256,8 @@ export function createD1PaymentTransactionStore(db: D1DatabaseBinding): PaymentT
           writes.push(db.prepare(`
             UPDATE vel_subscribers SET ${assignments.join(', ')}
             WHERE uid = ?
+              AND baja_solicitada_el IS NULL
+              AND status != 'cancelado'
               AND EXISTS (
                 SELECT 1 FROM processed_payments
                 WHERE payment_id = ? AND processing_token = ?
@@ -471,6 +477,8 @@ export async function recordD1PreferenceIntent(
         ultima_tarifa_consultada = excluded.ultima_tarifa_consultada,
         ultima_solicitud_pago_el = excluded.ultima_solicitud_pago_el,
         updated_at = excluded.updated_at
+      WHERE vel_subscribers.baja_solicitada_el IS NULL
+        AND vel_subscribers.status != 'cancelado'
     `).bind(
       uid, nowIso, preferenceId, uid, effectivePricing.monto,
       nowIso, effectivePricing.moneda, nowIso, nowIso
@@ -485,7 +493,10 @@ export async function recordD1PreferenceIntent(
       effectivePricing.isHistorical ? 1 : 0, nowIso
     )
   ];
-  await db.batch(statements);
+  const results = await db.batch(statements);
+  if (changesFrom(results?.[0]) === 0) {
+    throw new Error('La cuenta tiene una baja solicitada o está cancelada; no se puede registrar una nueva preferencia de pago.');
+  }
 }
 
 
