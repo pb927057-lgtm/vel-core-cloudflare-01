@@ -1445,6 +1445,51 @@ async function main() {
     assert.equal(legWh.status, 200);
     assert.equal((await legWh.json()).ignored, true);
 
+    // Una notificación Preapproval atrasada no puede reactivar una cuenta cancelada.
+    let stalePreapprovalUpdated = false;
+    let stalePreapprovalEventSaved = false;
+    const stalePreapproval = await handleLegacyPreapprovalWebhook(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/mercadopago-webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'subscription_preapproval',
+            action: 'updated',
+            data: { id: 'PREAPP_CANCELLED_1' }
+          })
+        }),
+        env
+      },
+      {
+        verifySignature: async () => ({ isValid: true }),
+        hasDbCredentials: () => true,
+        getPreapprovalFn: async () => ({
+          success: true,
+          data: {
+            id: 'PREAPP_CANCELLED_1',
+            external_reference: 'USR_PREAPP_CANCELLED',
+            status: 'authorized'
+          }
+        }),
+        getClient: () => ({
+          getDocument: async (path: string) => path === 'suscriptores/USR_PREAPP_CANCELLED'
+            ? {
+                uid: 'USR_PREAPP_CANCELLED',
+                estado: 'cancelado',
+                modalidadComercial: 'preapproval',
+                mpPreapprovalId: 'PREAPP_CANCELLED_1'
+              }
+            : null,
+          updateDocument: async () => { stalePreapprovalUpdated = true; },
+          setDocument: async () => { stalePreapprovalEventSaved = true; }
+        } as any)
+      }
+    );
+    assert.equal(stalePreapproval.status, 200);
+    assert.equal(stalePreapprovalUpdated, false);
+    assert.equal(stalePreapprovalEventSaved, true);
+
     const cancelUnverified = await handleCancelSubscription(
       { request: new Request('https://proyecto-vel.pages.dev/api/cancel-subscription', { method: 'POST' }), env },
       {
@@ -1479,6 +1524,31 @@ async function main() {
       }
     );
     assert.equal(cancelManual.status, 400);
+
+    // Si Mercado Pago no confirma la cancelación, VEL no debe marcarla como completada.
+    let cancelUpdatedAfterMpFailure = false;
+    const cancelMpFailure = await handleCancelSubscription(
+      { request: new Request('https://proyecto-vel.pages.dev/api/cancel-subscription', { method: 'POST' }), env },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_PREAPP_CANCEL_FAIL',
+          claims: { email: 'a@b.c', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getSubscriber: async () => ({
+          uid: 'USR_PREAPP_CANCEL_FAIL',
+          estado: 'activo',
+          modalidadComercial: 'preapproval',
+          mpPreapprovalId: 'PREAPP_CANCEL_FAIL'
+        }),
+        cancelMpPreapproval: async () => ({ success: false, error: 'Mercado Pago no disponible' }),
+        updateSubscriber: async () => { cancelUpdatedAfterMpFailure = true; }
+      }
+    );
+    assert.equal(cancelMpFailure.status, 502);
+    assert.equal((await cancelMpFailure.json()).retryable, true);
+    assert.equal(cancelUpdatedAfterMpFailure, false);
 
     const dlUnverified = await handleDownloadPackage(
       {
