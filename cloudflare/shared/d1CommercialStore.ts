@@ -349,6 +349,75 @@ export async function updateD1Subscriber(
   ).bind(...values).run();
 }
 
+/** Stage account deactivation in D1 before touching device authorization records in Firestore.
+ * A suspended subscriber with bajaSolicitadaEl set is fail-closed and can be safely retried.
+ */
+export async function beginD1AccountDeactivation(
+  db: D1DatabaseBinding,
+  uid: string,
+  now: Date = new Date()
+): Promise<SuscriptorAdminRecord | null> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) throw new Error('UID requerido para iniciar la baja.');
+
+  const existing = await getD1Subscriber(db, cleanUid);
+  if (!existing) return null;
+
+  const requestedAt = existing.bajaSolicitadaEl || now.toISOString();
+  await updateD1Subscriber(db, cleanUid, {
+    estado: 'suspendido',
+    bajaSolicitadaEl: requestedAt,
+    ultimaActualizacion: now.toISOString()
+  });
+
+  const verified = await getD1Subscriber(db, cleanUid);
+  if (
+    !verified ||
+    verified.estado !== 'suspendido' ||
+    verified.bajaSolicitadaEl !== requestedAt
+  ) {
+    throw new Error('No se pudo confirmar el bloqueo preventivo de la cuenta en D1.');
+  }
+  return verified;
+}
+
+/** Finalize the D1 account state only after Firestore device/link revocation commits. */
+export async function completeD1AccountDeactivation(
+  db: D1DatabaseBinding,
+  uid: string,
+  now: Date = new Date()
+): Promise<SuscriptorAdminRecord | null> {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) throw new Error('UID requerido para completar la baja.');
+
+  const existing = await getD1Subscriber(db, cleanUid);
+  if (!existing) return null;
+  if (!existing.bajaSolicitadaEl || (existing.estado !== 'suspendido' && existing.estado !== 'cancelado')) {
+    throw new Error('La baja no tiene una etapa preventiva confirmada en D1.');
+  }
+
+  await updateD1Subscriber(db, cleanUid, {
+    estado: 'cancelado',
+    venceEl: null,
+    fechaProximoPago: null,
+    mpPreferenceId: null,
+    canceladoEl: existing.canceladoEl || now.toISOString(),
+    bajaSolicitadaEl: existing.bajaSolicitadaEl,
+    ultimaActualizacion: now.toISOString()
+  });
+
+  const verified = await getD1Subscriber(db, cleanUid);
+  if (
+    !verified ||
+    verified.estado !== 'cancelado' ||
+    verified.venceEl !== null ||
+    verified.bajaSolicitadaEl !== existing.bajaSolicitadaEl
+  ) {
+    throw new Error('No se pudo confirmar la baja definitiva de la cuenta en D1.');
+  }
+  return verified;
+}
+
 /** Read-only subscriber lookup used by authenticated commercial endpoints. */
 export async function getD1Subscriber(
   db: D1DatabaseBinding,
