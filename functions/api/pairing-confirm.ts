@@ -89,7 +89,7 @@ export async function handlePairingConfirm(
   try {
     const store = deps.getDeviceStore
       ? deps.getDeviceStore(env)
-      : createFirestoreRestDeviceStore(createFirestoreRestClient(env));
+      : createFirestoreRestDeviceStore(createFirestoreRestClient(env), env.VEL_DB ?? env.D1_DEV_BINDING);
     const now = deps.nowProvider ? deps.nowProvider() : new Date();
 
     const outcome = await confirmDevicePairingAtomic(
