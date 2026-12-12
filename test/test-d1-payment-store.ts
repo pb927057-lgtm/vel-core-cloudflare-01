@@ -4,7 +4,9 @@ import {
   D1PaymentWriteConflictError,
   upsertD1Subscriber,
   beginD1AccountDeactivation,
-  completeD1AccountDeactivation
+  completeD1AccountDeactivation,
+  recordD1PreferenceIntent,
+  recordD1PreapprovalWebhookEvent
 } from '../cloudflare/shared/d1CommercialStore';
 import {
   processVerifiedPaymentAtomic,
@@ -132,6 +134,39 @@ async function main() {
   assert.match(paymentWrites[2].query, /UPDATE payment_preferences/);
   assert.match(paymentWrites[0].query, /baja_solicitada_el IS NULL/);
   assert.match(paymentWrites[1].query, /baja_solicitada_el IS NULL/);
+
+  await recordD1PreferenceIntent(
+    mock.db,
+    'firebase-uid-d1',
+    'pref-d1-second',
+    { monto: 500, moneda: 'ARS', isHistorical: false },
+    new Date('2026-12-11T12:02:00.000Z')
+  );
+  const preferenceIntentQuery = mock.statements.find((statement) =>
+    statement.query.includes('INSERT INTO vel_subscribers')
+  );
+  assert.match(preferenceIntentQuery?.query || '', /WHERE vel_subscribers\.baja_solicitada_el IS NULL/);
+
+  await recordD1PreapprovalWebhookEvent(
+    mock.db,
+    {
+      eventId: 'ev_subscription_preapproval_1',
+      receivedAt: '2026-12-11T12:03:00.000Z',
+      type: 'subscription_preapproval',
+      action: 'updated',
+      resourceId: 'preapproval-1',
+      processed: true,
+      statusResolved: 'activo',
+      externalReference: 'firebase-uid-d1'
+    },
+    'firebase-uid-d1',
+    { estado: 'activo' }
+  );
+  const preapprovalUpdate = mock.statements.find((statement) =>
+    statement.query.includes('UPDATE vel_subscribers') && statement.query.includes('payment_webhook_events')
+  );
+  assert.match(preapprovalUpdate?.query || '', /baja_solicitada_el IS NULL/);
+  assert.match(preapprovalUpdate?.query || '', /status != 'cancelado'/);
 
   await upsertD1Subscriber(mock.db, 'firebase-uid-d1', {
     bajaSolicitadaEl: '2026-12-11T13:00:00.000Z'
