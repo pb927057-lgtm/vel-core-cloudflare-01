@@ -1,0 +1,56 @@
+name: Deploy VEL development Worker
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vel-dev-worker-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-dev:
+    name: Build and deploy only vel-dev-build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout deployment branch
+        uses: actions/checkout@v4
+
+      - name: Verify target is explicitly the development Worker
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const config = JSON.parse(fs.readFileSync('wrangler.jsonc', 'utf8'));
+          const target = config?.env?.dev?.name;
+          if (target !== 'vel-dev-build') {
+            throw new Error(`Refusing deployment: expected env.dev.name=vel-dev-build, received ${String(target)}`);
+          }
+          if (config.name === 'vel-dev-build') {
+            throw new Error('Refusing deployment: base Worker unexpectedly points to development');
+          }
+          console.log('Deployment target verified: vel-dev-build');
+          NODE
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Verify Wrangler development bundle
+        run: npx --yes wrangler@4.135.0 deploy --dry-run --env dev
+
+      - name: Deploy development Worker only
+        run: npx --yes wrangler@4.135.0 deploy --env dev
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
