@@ -305,7 +305,7 @@ export async function handleCreatePreference(
       getSubscriberFn(authenticUid, env)
     ]);
 
-    if (existingSubscriber?.estado === 'cancelado' && existingSubscriber?.bajaSolicitadaEl) {
+    if (Boolean(existingSubscriber?.bajaSolicitadaEl) || existingSubscriber?.estado === 'cancelado') {
       return jsonResponse(
         403,
         {
