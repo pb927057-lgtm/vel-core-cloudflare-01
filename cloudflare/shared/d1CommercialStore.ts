@@ -487,10 +487,18 @@ export async function recordD1PreferenceIntent(
       INSERT INTO payment_preferences (
         preference_id, uid, amount, currency_id, is_historical_price,
         commercial_modality, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'manual_30d', 'created', ?)
+      )
+      SELECT ?, ?, ?, ?, ?, 'manual_30d', 'created', ?
+      WHERE EXISTS (
+        SELECT 1 FROM vel_subscribers
+        WHERE uid = ?
+          AND mp_preference_id = ?
+          AND baja_solicitada_el IS NULL
+          AND status != 'cancelado'
+      )
     `).bind(
       preferenceId, uid, effectivePricing.monto, effectivePricing.moneda,
-      effectivePricing.isHistorical ? 1 : 0, nowIso
+      effectivePricing.isHistorical ? 1 : 0, nowIso, uid, preferenceId
     )
   ];
   const results = await db.batch(statements);
