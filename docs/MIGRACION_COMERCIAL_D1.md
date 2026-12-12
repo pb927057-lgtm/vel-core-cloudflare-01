@@ -47,3 +47,12 @@ Cuando el binding D1 está presente, las rutas comerciales preparadas usan D1 co
 ## Paso posterior para producción
 
 La promoción requiere una base D1 de producción independiente, con su propio Database ID; revisar y conciliar cualquier dato comercial existente; aplicar las migraciones aprobadas; configurar el binding de producción y retirar la protección de solo lectura únicamente en ese entorno. No se debe fusionar ni desplegar hasta contar con autorización expresa.
+
+## Protección ante pagos o webhooks tardíos después de una baja
+
+- Una preferencia Checkout Pro pendiente no puede reactivar una cuenta que ya tiene una baja solicitada o figura cancelada.
+- El procesamiento de pagos aprobados vuelve a comprobar esa condición y D1 la aplica también como guarda de escritura para cerrar la carrera entre pago y baja.
+- Los webhooks históricos Preapproval no pueden reactivar una cuenta cancelada; la actualización D1 vuelve a comprobar el estado antes de modificar el suscriptor.
+- La cancelación automática solo se marca como completada cuando Mercado Pago confirma la operación. Si no hay confirmación, el endpoint devuelve un error reintentable y conserva el estado anterior.
+- Estos controles están cubiertos por pruebas automatizadas; no sustituyen pruebas de runtime con D1/Firestore reales ni pruebas de Mercado Pago en entorno controlado.
+
