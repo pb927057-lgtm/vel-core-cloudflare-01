@@ -362,6 +362,9 @@ export async function beginD1AccountDeactivation(
 
   const existing = await getD1Subscriber(db, cleanUid);
   if (!existing) return null;
+  if (existing.estado === 'cancelado' && existing.bajaSolicitadaEl) {
+    return existing;
+  }
 
   const requestedAt = existing.bajaSolicitadaEl || now.toISOString();
   await updateD1Subscriber(db, cleanUid, {
