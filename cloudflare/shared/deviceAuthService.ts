@@ -1551,12 +1551,14 @@ export function createFirestoreRestDeviceStore(
       if (d1Db) return updateD1Subscriber(d1Db, uid, patch);
       await client.updateDocument(`suscriptores/${uid}`, patch);
     },
-    async beginAccountDeactivation(uid: string, now: Date): Promise<SuscriptorAdminRecord | null> {
-      return d1Db ? beginD1AccountDeactivation(d1Db, uid, now) : null;
-    },
-    async completeAccountDeactivation(uid: string, now: Date): Promise<SuscriptorAdminRecord | null> {
-      return d1Db ? completeD1AccountDeactivation(d1Db, uid, now) : null;
-    },
+    ...(d1Db ? {
+      async beginAccountDeactivation(uid: string, now: Date): Promise<SuscriptorAdminRecord | null> {
+        return beginD1AccountDeactivation(d1Db, uid, now);
+      },
+      async completeAccountDeactivation(uid: string, now: Date): Promise<SuscriptorAdminRecord | null> {
+        return completeD1AccountDeactivation(d1Db, uid, now);
+      }
+    } : {}),
     async deleteLegacyAccountEmails(uid: string): Promise<void> {
       await client.deleteDocumentFields(`suscriptores/${uid}`, ['email']);
       const preferences = await client.runQuery<Record<string, any>>('', {
