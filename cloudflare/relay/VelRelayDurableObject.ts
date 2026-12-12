@@ -329,7 +329,7 @@ export class VelRelayDurableObject {
     }
 
     try {
-      const store = createFirestoreRestDeviceStore(createFirestoreRestClient(env));
+      const store = createFirestoreRestDeviceStore(createFirestoreRestClient(env), env.VEL_DB ?? env.D1_DEV_BINDING);
       const authCheck = await verifyPeerCommunicationAuthorization(store, deviceId);
       const device = authCheck.device;
       if (!device || device.authUid !== tokenCheck.uid || device.role !== role) {
@@ -499,7 +499,7 @@ export class VelRelayDurableObject {
   }
 
   private getDeviceStore(): DeviceTransactionStore {
-    return createFirestoreRestDeviceStore(createFirestoreRestClient(toCloudflareEnv(this.env)));
+    return createFirestoreRestDeviceStore(createFirestoreRestClient(toCloudflareEnv(this.env)), this.env.VEL_DB as any ?? this.env.D1_DEV_BINDING as any);
   }
 
   private async getPairingOffer(code: string): Promise<PairingOffer | null> {
