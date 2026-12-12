@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {
   createD1PaymentTransactionStore,
   D1PaymentWriteConflictError,
-  upsertD1Subscriber
+  upsertD1Subscriber,
+  beginD1AccountDeactivation,
+  completeD1AccountDeactivation
 } from '../cloudflare/shared/d1CommercialStore';
 import {
   processVerifiedPaymentAtomic,
@@ -29,6 +31,7 @@ function makeD1Mock(firstWriteChanges = 1) {
     precio_contratado: null,
     moneda: 'ARS'
   };
+  let currentSubscriberRow = { ...subscriberRow };
   const preferenceRow = {
     preference_id: 'pref-d1-001',
     uid: 'firebase-uid-d1',
@@ -49,7 +52,7 @@ function makeD1Mock(firstWriteChanges = 1) {
           return statement;
         },
         async first<T>() {
-          if (query.includes('FROM vel_subscribers')) return subscriberRow as unknown as T;
+          if (query.includes('FROM vel_subscribers')) return currentSubscriberRow as unknown as T;
           if (query.includes('FROM payment_preferences')) return preferenceRow as unknown as T;
           return null;
         },
@@ -57,6 +60,16 @@ function makeD1Mock(firstWriteChanges = 1) {
           return { results: [] as T[], success: true };
         },
         async run<T>() {
+          if (query.includes('UPDATE vel_subscribers')) {
+            const setClause = query.split(/\\bSET\\b/i)[1]?.split(/\\bWHERE\\b/i)[0] || '';
+            let valueIndex = 0;
+            for (const assignment of setClause.split(',')) {
+              const match = assignment.trim().match(/^([a-z_]+)\\s*=\\s*\\?/i);
+              if (match) {
+                (currentSubscriberRow as Record<string, unknown>)[match[1]] = captured.values[valueIndex++];
+              }
+            }
+          }
           return { success: true, meta: { changes: 1 } };
         }
       };
@@ -129,6 +142,28 @@ async function main() {
     'A partial subscriber merge must not reset the existing commercial status'
   );
 
+  const staged = await beginD1AccountDeactivation(
+    mock.db,
+    'firebase-uid-d1',
+    new Date('2026-12-11T14:00:00.000Z')
+  );
+  assert.equal(staged?.estado, 'suspendido');
+  assert.equal(staged?.bajaSolicitadaEl, '2026-12-11T14:00:00.000Z');
+
+  const finalized = await completeD1AccountDeactivation(
+    mock.db,
+    'firebase-uid-d1',
+    new Date('2026-12-11T14:01:00.000Z')
+  );
+  assert.equal(finalized?.estado, 'cancelado');
+  assert.equal(finalized?.venceEl, null);
+  assert.equal(finalized?.bajaSolicitadaEl, '2026-12-11T14:00:00.000Z');
+
+  const deactivationWrites = mock.statements.filter((statement) =>
+    statement.query.includes('UPDATE vel_subscribers')
+  );
+  assert.ok(deactivationWrites.length >= 2, 'D1 deactivation must stage suspension and then finalize cancellation');
+
   const conflictMock = makeD1Mock(0);
   const conflictStore = createD1PaymentTransactionStore(conflictMock.db);
   await assert.rejects(
@@ -145,6 +180,7 @@ async function main() {
 
   console.log('✓ D1 payment transaction writes are batched and guarded by processing_token.');
   console.log('✓ A concurrent duplicate write is rejected for safe webhook retry.');
+  console.log('✓ Account deactivation stages a fail-closed suspension before final cancellation in D1.');
 }
 
 main().catch((error) => {
