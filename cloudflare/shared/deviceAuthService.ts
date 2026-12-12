@@ -16,7 +16,9 @@ import {
   getD1Subscriber,
   hasD1ContractAcceptance,
   upsertD1Subscriber,
-  updateD1Subscriber
+  updateD1Subscriber,
+  beginD1AccountDeactivation,
+  completeD1AccountDeactivation
 } from './d1CommercialStore';
 import { base64ToBytes, sha256Bytes } from './webCrypto';
 
@@ -93,6 +95,8 @@ export interface DeviceTransactionStore {
   runTransaction: <T>(fn: (ctx: DeviceTransactionContext) => Promise<T>) => Promise<T>;
   getSubscriber?: (uid: string) => Promise<SuscriptorAdminRecord | null>;
   updateSubscriberStatus?: (uid: string, patch: Partial<SuscriptorAdminRecord>) => Promise<void>;
+  beginAccountDeactivation?: (uid: string, now: Date) => Promise<SuscriptorAdminRecord | null>;
+  completeAccountDeactivation?: (uid: string, now: Date) => Promise<SuscriptorAdminRecord | null>;
   listDevicesBySubscriptionUid?: (subscriptionUid: string) => Promise<DeviceRecord[]>;
   hasAcceptedContract?: (uid: string, version: string) => Promise<boolean>;
   deleteLegacyAccountEmails?: (uid: string) => Promise<void>;
@@ -1296,8 +1300,19 @@ export async function deactivateAccountAndDevicesAtomic(
   const nowIso = now.toISOString();
   const cleanReason = String(reason || 'account_deactivated').trim().slice(0, 200);
 
-  return store.runTransaction(async (ctx) => {
-    const existingSub = ctx.getSubscriberInTx
+  const usesCrossStoreDeactivation = Boolean(
+    store.beginAccountDeactivation && store.completeAccountDeactivation
+  );
+  // D1 is made non-active first. If the Firestore transaction fails, the
+  // subscriber remains suspended and the operation can be safely retried.
+  const stagedSubscriber = usesCrossStoreDeactivation
+    ? await store.beginAccountDeactivation!(cleanUid, now)
+    : null;
+
+  const outcome = await store.runTransaction(async (ctx) => {
+    const existingSub = usesCrossStoreDeactivation
+      ? stagedSubscriber
+      : ctx.getSubscriberInTx
       ? await ctx.getSubscriberInTx(cleanUid)
       : store.getSubscriber
       ? await store.getSubscriber(cleanUid)
@@ -1405,12 +1420,17 @@ export async function deactivateAccountAndDevicesAtomic(
         bajaSolicitadaEl: nowIso,
         ultimaActualizacion: nowIso
       };
-      if (ctx.setSubscriberInTx) {
-        ctx.setSubscriberInTx(cleanUid, patch, true);
-      } else if (store.updateSubscriberStatus) {
-        await store.updateSubscriberStatus(cleanUid, patch);
+      if (!usesCrossStoreDeactivation) {
+        if (ctx.setSubscriberInTx) {
+          ctx.setSubscriberInTx(cleanUid, patch, true);
+        } else if (store.updateSubscriberStatus) {
+          await store.updateSubscriberStatus(cleanUid, patch);
+        }
+        updatedSubscriber = { ...existingSub, ...patch };
+      } else {
+        // Do not mark cancelled until all Firestore revocations have committed.
+        updatedSubscriber = { ...existingSub, ...patch, estado: 'suspendido' };
       }
-      updatedSubscriber = { ...existingSub, ...patch };
     }
 
     return {
@@ -1421,6 +1441,13 @@ export async function deactivateAccountAndDevicesAtomic(
       revokedLinkIds
     };
   });
+
+  if (usesCrossStoreDeactivation) {
+    // If this write fails, D1 remains suspended. Retrying repeats the
+    // idempotent Firestore revocation and then attempts finalization again.
+    outcome.subscriber = await store.completeAccountDeactivation!(cleanUid, now);
+  }
+  return outcome;
 }
 
 export function createFirestoreRestDeviceStore(
@@ -1523,6 +1550,12 @@ export function createFirestoreRestDeviceStore(
     async updateSubscriberStatus(uid: string, patch: Partial<SuscriptorAdminRecord>): Promise<void> {
       if (d1Db) return updateD1Subscriber(d1Db, uid, patch);
       await client.updateDocument(`suscriptores/${uid}`, patch);
+    },
+    async beginAccountDeactivation(uid: string, now: Date): Promise<SuscriptorAdminRecord | null> {
+      return d1Db ? beginD1AccountDeactivation(d1Db, uid, now) : null;
+    },
+    async completeAccountDeactivation(uid: string, now: Date): Promise<SuscriptorAdminRecord | null> {
+      return d1Db ? completeD1AccountDeactivation(d1Db, uid, now) : null;
     },
     async deleteLegacyAccountEmails(uid: string): Promise<void> {
       await client.deleteDocumentFields(`suscriptores/${uid}`, ['email']);
