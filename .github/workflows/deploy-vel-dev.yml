@@ -1,6 +1,9 @@
 name: Deploy VEL development Worker
 
 on:
+  push:
+    branches:
+      - work/d1-commercial-payments
   workflow_dispatch:
 
 permissions:
