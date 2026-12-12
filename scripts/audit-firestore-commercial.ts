@@ -9,7 +9,7 @@
  * nombres, tokens, identificadores de pago ni contenido de documentos.
  * No escribe, actualiza ni elimina datos en Firebase/Firestore.
  */
-import { applicationDefault, initializeApp } from 'firebase-admin/app';
+import { applicationDefault, deleteApp, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 
 const projectId =
@@ -126,11 +126,11 @@ async function main(): Promise<void> {
   };
 
   process.stdout.write(JSON.stringify(output, null, 2) + '\n');
-  await app.delete();
+  await deleteApp(app);
 }
 
 main().catch(async (error) => {
   console.error('Falló el inventario de solo lectura:', error instanceof Error ? error.message : 'error desconocido');
-  await app.delete().catch(() => undefined);
+  await deleteApp(app).catch(() => undefined);
   process.exitCode = 1;
 });
