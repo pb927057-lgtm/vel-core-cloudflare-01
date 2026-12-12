@@ -61,10 +61,10 @@ function makeD1Mock(firstWriteChanges = 1) {
         },
         async run<T>() {
           if (query.includes('UPDATE vel_subscribers')) {
-            const setClause = query.split(/\\bSET\\b/i)[1]?.split(/\\bWHERE\\b/i)[0] || '';
+            const setClause = query.split(/\bSET\b/i)[1]?.split(/\bWHERE\b/i)[0] || '';
             let valueIndex = 0;
             for (const assignment of setClause.split(',')) {
-              const match = assignment.trim().match(/^([a-z_]+)\\s*=\\s*\\?/i);
+              const match = assignment.trim().match(/^([a-z_]+)\s*=\s*\?/i);
               if (match) {
                 (currentSubscriberRow as Record<string, unknown>)[match[1]] = captured.values[valueIndex++];
               }
