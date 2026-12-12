@@ -85,11 +85,8 @@ const MAX_CLOCK_SKEW_MS = 2 * 60_000;
 const RELAY_AUTH_DOMAIN = 'VEL-RELAY-AUTH-v1';
 
 function toCloudflareEnv(env: RelayDurableObjectEnv): CloudflareEnv {
-  const result: CloudflareEnv = {};
-  for (const [key, value] of Object.entries(env || {})) {
-    if (typeof value === 'string') result[key] = value;
-  }
-  return result;
+  // Preserve service bindings (D1, Durable Objects, etc.), not only string secrets.
+  return (env || {}) as CloudflareEnv;
 }
 
 function encodeBase64Url(bytes: Uint8Array): string {
