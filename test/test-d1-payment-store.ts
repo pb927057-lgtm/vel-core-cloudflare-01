@@ -17,7 +17,7 @@ interface CapturedStatement {
   values: unknown[];
 }
 
-function makeD1Mock(firstWriteChanges = 1) {
+function makeD1Mock(firstWriteChanges = 1, subscriberOverrides: Record<string, unknown> = {}) {
   const statements: CapturedStatement[] = [];
   const subscriberRow = {
     uid: 'firebase-uid-d1',
@@ -31,7 +31,7 @@ function makeD1Mock(firstWriteChanges = 1) {
     precio_contratado: null,
     moneda: 'ARS'
   };
-  let currentSubscriberRow = { ...subscriberRow };
+  let currentSubscriberRow = { ...subscriberRow, ...subscriberOverrides };
   const preferenceRow = {
     preference_id: 'pref-d1-001',
     uid: 'firebase-uid-d1',
@@ -130,6 +130,8 @@ async function main() {
   assert.match(paymentWrites[1].query, /UPDATE vel_subscribers/);
   assert.match(paymentWrites[1].query, /processing_token/);
   assert.match(paymentWrites[2].query, /UPDATE payment_preferences/);
+  assert.match(paymentWrites[0].query, /baja_solicitada_el IS NULL/);
+  assert.match(paymentWrites[1].query, /baja_solicitada_el IS NULL/);
 
   await upsertD1Subscriber(mock.db, 'firebase-uid-d1', {
     bajaSolicitadaEl: '2026-12-11T13:00:00.000Z'
@@ -164,6 +166,25 @@ async function main() {
   );
   assert.ok(deactivationWrites.length >= 2, 'D1 deactivation must stage suspension and then finalize cancellation');
 
+  const deactivatedMock = makeD1Mock(1, {
+    status: 'suspendido',
+    baja_solicitada_el: '2026-12-11T13:30:00.000Z'
+  });
+  const deactivatedStore = createD1PaymentTransactionStore(deactivatedMock.db);
+  const latePayment = await processVerifiedPaymentAtomic(
+    deactivatedStore,
+    payment,
+    pricing,
+    new Date('2026-12-11T14:00:00.000Z')
+  );
+  assert.equal(latePayment.ok, false, 'A payment approved after account deactivation must not reactivate the subscriber');
+  assert.match(latePayment.reason || '', /baja solicitada/);
+  assert.equal(
+    deactivatedMock.statements.some((statement) => /INSERT INTO processed_payments|UPDATE vel_subscribers/.test(statement.query)),
+    false,
+    'A late approved payment must not queue payment or subscriber writes'
+  );
+
   const conflictMock = makeD1Mock(0);
   const conflictStore = createD1PaymentTransactionStore(conflictMock.db);
   await assert.rejects(
@@ -180,6 +201,7 @@ async function main() {
 
   console.log('✓ D1 payment transaction writes are batched and guarded by processing_token.');
   console.log('✓ A concurrent duplicate write is rejected for safe webhook retry.');
+  console.log('✓ A late approved payment cannot reactivate an account with a pending deactivation.');
   console.log('✓ Account deactivation stages a fail-closed suspension before final cancellation in D1.');
 }
 
