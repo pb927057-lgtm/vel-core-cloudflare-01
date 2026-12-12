@@ -1,5 +1,5 @@
 import worker from '../cloudflare/worker';
-import { VelRelayDurableObject } from '../cloudflare/relay/VelRelayDurableObject';
+import { VelRelayDurableObject, toCloudflareEnv as toRelayCloudflareEnv } from '../cloudflare/relay/VelRelayDurableObject';
 
 let passed = 0;
 let failed = 0;
@@ -112,6 +112,12 @@ async function testContentNeverRelayed(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  const d1Binding = { prepare() { return {}; } };
+  const relayEnv = toRelayCloudflareEnv({
+    FIREBASE_PROJECT_ID: 'proyecto-vel',
+    VEL_DB: d1Binding
+  } as any);
+  assert(relayEnv.VEL_DB === d1Binding, 'Relay conserva el binding D1 al adaptar su entorno');
   await testWorkerSharding();
   await testContentNeverRelayed();
   console.log(`\nCloudflare relay tests: ${passed} passed, ${failed} failed.`);
