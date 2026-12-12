@@ -499,7 +499,8 @@ export class VelRelayDurableObject {
   }
 
   private getDeviceStore(): DeviceTransactionStore {
-    return createFirestoreRestDeviceStore(createFirestoreRestClient(toCloudflareEnv(this.env)), this.env.VEL_DB as any ?? this.env.D1_DEV_BINDING as any);
+    const env = toCloudflareEnv(this.env);
+    return createFirestoreRestDeviceStore(createFirestoreRestClient(env), env.VEL_DB ?? env.D1_DEV_BINDING);
   }
 
   private async getPairingOffer(code: string): Promise<PairingOffer | null> {
