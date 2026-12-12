@@ -615,8 +615,12 @@ export async function handleAccountRequest(
         ? await store.getSubscriber(tokenCheck.uid)
         : null;
 
-      let mpSubscriptionCancelled = false;
-      if (existingSub?.mpPreapprovalId) {
+      // If a previous attempt already confirmed Mercado Pago cancellation and
+      // staged D1 as suspended, retry only the Firestore revocation/finalization.
+      const deactivationAlreadyStaged =
+        existingSub?.estado === 'suspendido' && Boolean(existingSub?.bajaSolicitadaEl);
+      let mpSubscriptionCancelled = deactivationAlreadyStaged && Boolean(existingSub?.mpPreapprovalId);
+      if (existingSub?.mpPreapprovalId && !deactivationAlreadyStaged) {
         const cancelMpFn =
           deps.cancelMpPreapproval || ((id: string) => cancelPreapproval(id, env));
         const mpRes = await cancelMpFn(existingSub.mpPreapprovalId, env);
