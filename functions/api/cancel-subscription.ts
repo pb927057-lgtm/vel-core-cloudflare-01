@@ -102,6 +102,14 @@ export async function handleCancelSubscription(
       });
     }
 
+    if (userData.estado === 'cancelado') {
+      return jsonResponse(200, {
+        success: true,
+        alreadyCancelled: true,
+        mensaje: 'La suscripción ya figura cancelada.'
+      });
+    }
+
     const preapprovalId = userData.mpPreapprovalId;
 
     if (!preapprovalId || userData.modalidadComercial === 'manual_30d') {
@@ -116,7 +124,12 @@ export async function handleCancelSubscription(
       deps.cancelMpPreapproval || ((id: string) => cancelPreapproval(id, env));
     const cancelResult = await cancelPreapprovalFn(preapprovalId, env);
     if (!cancelResult.success) {
-      console.warn('Advertencia cancelando en Mercado Pago:', cancelResult.error);
+      console.warn('No se pudo confirmar la cancelación en Mercado Pago:', cancelResult.error);
+      return jsonResponse(502, {
+        success: false,
+        retryable: true,
+        error: cancelResult.error || 'Mercado Pago no confirmó la cancelación. La suscripción no se marcará como cancelada; puedes reintentar.'
+      });
     }
 
     const now = deps.nowProvider ? deps.nowProvider() : new Date();
