@@ -146,6 +146,13 @@ async function main() {
     statement.query.includes('INSERT INTO vel_subscribers')
   );
   assert.match(preferenceIntentQuery?.query || '', /WHERE vel_subscribers\.baja_solicitada_el IS NULL/);
+  const preferenceInsert = mock.statements.find((statement) =>
+    statement.query.includes('INSERT INTO payment_preferences')
+  );
+  assert.match(preferenceInsert?.query || '', /SELECT \?, \?, \?, \?, \?, 'manual_30d', 'created', \?/);
+  assert.match(preferenceInsert?.query || '', /mp_preference_id = \?/);
+  assert.match(preferenceInsert?.query || '', /baja_solicitada_el IS NULL/);
+  assert.match(preferenceInsert?.query || '', /status != 'cancelado'/);
 
   await recordD1PreapprovalWebhookEvent(
     mock.db,
