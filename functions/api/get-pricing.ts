@@ -7,7 +7,7 @@ import {
   hasFirebaseAdminCredentials
 } from '../../cloudflare/shared/firebaseRest';
 import { emptyResponse, getRequestHost, jsonResponse } from '../../cloudflare/shared/http';
-import { getCurrentPricing, PricingUnavailableError } from '../../cloudflare/shared/pricingService';
+import { getCurrentPricing, hasD1PricingBinding, PricingUnavailableError } from '../../cloudflare/shared/pricingService';
 import type { CloudflareEnv, CloudflarePagesContext, PricingConfig } from '../../cloudflare/shared/types';
 
 export interface GetPricingDeps {
@@ -51,7 +51,7 @@ export async function handleGetPricing(
     );
   }
 
-  if (!deps.getPricing && !hasFirebaseAdminCredentials(env)) {
+  if (!deps.getPricing && !hasD1PricingBinding(env) && !hasFirebaseAdminCredentials(env)) {
     const pending = getFirebaseAdminPendingConfigResponse(env);
     return jsonResponse(
       503,

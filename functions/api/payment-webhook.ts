@@ -17,6 +17,7 @@ import {
   processVerifiedPaymentAtomic,
   VerifiedMercadoPagoPayment
 } from '../../cloudflare/shared/paymentRenewalService';
+import { createD1PaymentTransactionStore } from '../../cloudflare/shared/d1CommercialStore';
 import { getCurrentPricing, PricingUnavailableError } from '../../cloudflare/shared/pricingService';
 import type { CloudflareEnv, CloudflarePagesContext, PricingConfig } from '../../cloudflare/shared/types';
 
@@ -117,8 +118,10 @@ export async function handlePaymentWebhook(
     });
   }
 
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  const hasD1CommercialStore = Boolean(d1Db);
   const checkDbCreds = deps.hasDbCredentials || hasFirebaseAdminCredentials;
-  if (!checkDbCreds(env)) {
+  if (!hasD1CommercialStore && !deps.getPaymentStore && !checkDbCreds(env)) {
     const pending = getFirebaseAdminPendingConfigResponse(env);
     return jsonResponse(503, {
       pendingConfig: true,
@@ -234,10 +237,14 @@ export async function handlePaymentWebhook(
     const getPricingFn = deps.getPricing || (() => getCurrentPricing(env));
     const expectedPricing = await getPricingFn(env);
 
-    const firestoreClient = deps.getPaymentStore ? null : createFirestoreRestClient(env);
+    const firestoreClient = deps.getPaymentStore || hasD1CommercialStore
+      ? null
+      : createFirestoreRestClient(env);
     const store = deps.getPaymentStore
       ? deps.getPaymentStore(env)
-      : createFirestoreRestPaymentStore(firestoreClient!);
+      : hasD1CommercialStore
+        ? createD1PaymentTransactionStore(d1Db!)
+        : createFirestoreRestPaymentStore(firestoreClient!);
 
     const outcome = await processVerifiedPaymentAtomic(
       store,
@@ -313,7 +320,7 @@ export async function handlePaymentWebhook(
         grantedDays: 0,
         error:
           err?.message ||
-          'No se pudo determinar la tarifa vigente en Firestore. Notificación diferida para reintento.'
+          'No se pudo determinar la tarifa comercial vigente. Notificación diferida para reintento.'
       });
     }
 

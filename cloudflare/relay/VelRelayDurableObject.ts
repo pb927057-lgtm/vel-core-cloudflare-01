@@ -84,12 +84,9 @@ const MAX_MESSAGE_BYTES = 256 * 1024;
 const MAX_CLOCK_SKEW_MS = 2 * 60_000;
 const RELAY_AUTH_DOMAIN = 'VEL-RELAY-AUTH-v1';
 
-function toCloudflareEnv(env: RelayDurableObjectEnv): CloudflareEnv {
-  const result: CloudflareEnv = {};
-  for (const [key, value] of Object.entries(env || {})) {
-    if (typeof value === 'string') result[key] = value;
-  }
-  return result;
+export function toCloudflareEnv(env: RelayDurableObjectEnv): CloudflareEnv {
+  // Preserve service bindings (D1, Durable Objects, etc.), not only string secrets.
+  return (env || {}) as CloudflareEnv;
 }
 
 function encodeBase64Url(bytes: Uint8Array): string {
@@ -332,7 +329,7 @@ export class VelRelayDurableObject {
     }
 
     try {
-      const store = createFirestoreRestDeviceStore(createFirestoreRestClient(env));
+      const store = createFirestoreRestDeviceStore(createFirestoreRestClient(env), env.VEL_DB ?? env.D1_DEV_BINDING);
       const authCheck = await verifyPeerCommunicationAuthorization(store, deviceId);
       const device = authCheck.device;
       if (!device || device.authUid !== tokenCheck.uid || device.role !== role) {
@@ -502,7 +499,8 @@ export class VelRelayDurableObject {
   }
 
   private getDeviceStore(): DeviceTransactionStore {
-    return createFirestoreRestDeviceStore(createFirestoreRestClient(toCloudflareEnv(this.env)));
+    const env = toCloudflareEnv(this.env);
+    return createFirestoreRestDeviceStore(createFirestoreRestClient(env), env.VEL_DB ?? env.D1_DEV_BINDING);
   }
 
   private async getPairingOffer(code: string): Promise<PairingOffer | null> {

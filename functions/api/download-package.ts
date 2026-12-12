@@ -22,6 +22,7 @@ import {
   evaluateSubscriberAccess,
   GRACE_PERIOD_MS
 } from '../../cloudflare/shared/subscriptionAccess';
+import { getD1Subscriber, updateD1Subscriber } from '../../cloudflare/shared/d1CommercialStore';
 import type {
   CloudflareEnv,
   CloudflarePagesContext,
@@ -45,6 +46,8 @@ async function defaultGetSubscriber(
   uid: string,
   env: CloudflareEnv = {}
 ): Promise<SuscriptorAdminRecord | null> {
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  if (d1Db) return getD1Subscriber(d1Db, uid);
   const client = createFirestoreRestClient(env);
   return client.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
 }
@@ -54,6 +57,8 @@ async function defaultUpdateSubscriberStatus(
   patch: Partial<SuscriptorAdminRecord>,
   env: CloudflareEnv = {}
 ): Promise<void> {
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  if (d1Db) return updateD1Subscriber(d1Db, uid, patch);
   const client = createFirestoreRestClient(env);
   await client.updateDocument(`suscriptores/${uid}`, patch);
 }
@@ -156,7 +161,7 @@ export async function handleDownloadPackage(
   }
 
   const uid = tokenCheck.uid;
-  if (!deps.getSubscriber && !hasFirebaseAdminCredentials(env)) {
+  if (!deps.getSubscriber && !(env.VEL_DB ?? env.D1_DEV_BINDING) && !hasFirebaseAdminCredentials(env)) {
     const pending = getFirebaseAdminPendingConfigResponse(env);
     return jsonResponse(
       503,
@@ -199,7 +204,7 @@ export async function handleDownloadPackage(
           env
         );
       } catch (err) {
-        console.warn('Advertencia actualizando estado de suscripción en Firestore:', err);
+        console.warn('Advertencia actualizando estado de suscripción:', err);
       }
     }
 

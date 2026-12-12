@@ -18,6 +18,12 @@ import type {
   SuscriptorAdminRecord,
   WebhookEventRecord
 } from '../../cloudflare/shared/types';
+import {
+  getD1Subscriber,
+  getD1WebhookEvent,
+  hasD1ProcessedPayment,
+  recordD1PreapprovalWebhookEvent
+} from '../../cloudflare/shared/d1CommercialStore';
 
 const GRACE_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -51,6 +57,7 @@ export async function handleLegacyPreapprovalWebhook(
   deps: LegacyWebhookDeps = {}
 ): Promise<Response> {
   const { request, env = {} } = context;
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
 
   if (request.method !== 'POST') {
     return jsonResponse(405, {
@@ -98,7 +105,7 @@ export async function handleLegacyPreapprovalWebhook(
   }
 
   const checkDb = deps.hasDbCredentials || hasFirebaseAdminCredentials;
-  if (!checkDb(env)) {
+  if (!d1Db && !checkDb(env)) {
     const pending = getFirebaseAdminPendingConfigResponse(env);
     return jsonResponse(503, {
       pendingConfig: true,
@@ -108,11 +115,13 @@ export async function handleLegacyPreapprovalWebhook(
     });
   }
 
-  const client = deps.getClient ? deps.getClient(env) : createFirestoreRestClient(env);
+  const client = d1Db ? null : (deps.getClient ? deps.getClient(env) : createFirestoreRestClient(env));
   const eventId = `ev_${eventType}_${dataId}_${action}`;
 
   try {
-    const existingEvent = await client.getDocument<WebhookEventRecord>(`webhook_events/${eventId}`);
+    const existingEvent = d1Db
+      ? await getD1WebhookEvent(d1Db, eventId)
+      : await client!.getDocument<WebhookEventRecord>(`webhook_events/${eventId}`);
     if (existingEvent && existingEvent.processed === true) {
       return jsonResponse(200, { received: true, duplicate: true });
     }
@@ -143,7 +152,9 @@ export async function handleLegacyPreapprovalWebhook(
         }
       }
     } else if (eventType.includes('payment')) {
-      const processedDoc = await client.getDocument(`pagos_procesados/${dataId}`);
+      const processedDoc = d1Db
+        ? await hasD1ProcessedPayment(d1Db, dataId)
+        : await client!.getDocument(`pagos_procesados/${dataId}`);
       if (processedDoc) {
         return jsonResponse(200, {
           received: true,
@@ -179,12 +190,15 @@ export async function handleLegacyPreapprovalWebhook(
       }
     }
 
+    let subscriberUpdatePayload: (Partial<SuscriptorAdminRecord> & Record<string, any>) | null = null;
     if (externalRefUid && newStatus) {
-      const currentData = await client.getDocument<SuscriptorAdminRecord>(
-        `suscriptores/${externalRefUid}`
-      );
+      const currentData = d1Db
+        ? await getD1Subscriber(d1Db, externalRefUid)
+        : await client!.getDocument<SuscriptorAdminRecord>(`suscriptores/${externalRefUid}`);
 
-      if (currentData) {
+      // A delayed Preapproval notification must never reactivate an account already cancelled.
+      // The same condition is repeated in the D1 UPDATE below to close the read/write race.
+      if (currentData && !currentData.bajaSolicitadaEl && currentData.estado !== 'cancelado') {
         if (currentData.modalidadComercial === 'manual_30d' || !currentData.mpPreapprovalId) {
           return jsonResponse(200, {
             received: true,
@@ -221,7 +235,10 @@ export async function handleLegacyPreapprovalWebhook(
         }
 
         updatePayload.ultimaActualizacion = now.toISOString();
-        await client.updateDocument(`suscriptores/${externalRefUid}`, updatePayload);
+        subscriberUpdatePayload = updatePayload;
+        if (!d1Db) {
+          await client!.updateDocument(`suscriptores/${externalRefUid}`, updatePayload);
+        }
       }
     }
 
@@ -235,7 +252,19 @@ export async function handleLegacyPreapprovalWebhook(
       statusResolved: newStatus || undefined,
       processed: true
     };
-    await client.setDocument(`webhook_events/${eventId}`, eventRecord, false);
+    if (d1Db) {
+      const inserted = await recordD1PreapprovalWebhookEvent(
+        d1Db,
+        eventRecord,
+        externalRefUid,
+        subscriberUpdatePayload
+      );
+      if (!inserted) {
+        return jsonResponse(200, { received: true, duplicate: true });
+      }
+    } else {
+      await client!.setDocument(`webhook_events/${eventId}`, eventRecord, false);
+    }
 
     return jsonResponse(200, { received: true, processed: true, status: newStatus });
   } catch (err: any) {

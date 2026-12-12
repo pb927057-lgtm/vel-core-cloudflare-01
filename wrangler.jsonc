@@ -33,5 +33,45 @@
         "VelRelayDurableObject"
       ]
     }
-  ]
+  ],
+  "env": {
+    "dev": {
+      "name": "vel-dev-build",
+      "workers_dev": true,
+      "vars": {
+        "VEL_D1_PRICING_READ_ONLY": "true"
+      },
+      "assets": {
+        "directory": "./dist",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": [
+          "/api/*"
+        ]
+      },
+      "d1_databases": [
+        {
+          "binding": "VEL_DB",
+          "database_name": "vel-commercial-dev",
+          "database_id": "5b0a680a-8dee-497b-94e2-008aa59de3ee"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "VEL_RELAY",
+            "class_name": "VelRelayDurableObject"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "v1-vel-relay-sqlite",
+          "new_sqlite_classes": [
+            "VelRelayDurableObject"
+          ]
+        }
+      ]
+    }
+  }
 }

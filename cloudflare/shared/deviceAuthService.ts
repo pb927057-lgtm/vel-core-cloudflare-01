@@ -9,8 +9,17 @@ import {
   type DeviceLinkRecord,
   type DeviceRecord,
   type DeviceRole,
-  type SuscriptorAdminRecord
+  type SuscriptorAdminRecord,
+  type D1DatabaseBinding
 } from './types';
+import {
+  getD1Subscriber,
+  hasD1ContractAcceptance,
+  upsertD1Subscriber,
+  updateD1Subscriber,
+  beginD1AccountDeactivation,
+  completeD1AccountDeactivation
+} from './d1CommercialStore';
 import { base64ToBytes, sha256Bytes } from './webCrypto';
 
 export const DEVICE_ID_PATTERN = /^VEL-(CORE|MOV)-[A-Z0-9]{12}$/;
@@ -86,6 +95,8 @@ export interface DeviceTransactionStore {
   runTransaction: <T>(fn: (ctx: DeviceTransactionContext) => Promise<T>) => Promise<T>;
   getSubscriber?: (uid: string) => Promise<SuscriptorAdminRecord | null>;
   updateSubscriberStatus?: (uid: string, patch: Partial<SuscriptorAdminRecord>) => Promise<void>;
+  beginAccountDeactivation?: (uid: string, now: Date) => Promise<SuscriptorAdminRecord | null>;
+  completeAccountDeactivation?: (uid: string, now: Date) => Promise<SuscriptorAdminRecord | null>;
   listDevicesBySubscriptionUid?: (subscriptionUid: string) => Promise<DeviceRecord[]>;
   hasAcceptedContract?: (uid: string, version: string) => Promise<boolean>;
   deleteLegacyAccountEmails?: (uid: string) => Promise<void>;
@@ -1289,8 +1300,19 @@ export async function deactivateAccountAndDevicesAtomic(
   const nowIso = now.toISOString();
   const cleanReason = String(reason || 'account_deactivated').trim().slice(0, 200);
 
-  return store.runTransaction(async (ctx) => {
-    const existingSub = ctx.getSubscriberInTx
+  const usesCrossStoreDeactivation = Boolean(
+    store.beginAccountDeactivation && store.completeAccountDeactivation
+  );
+  // D1 is made non-active first. If the Firestore transaction fails, the
+  // subscriber remains suspended and the operation can be safely retried.
+  const stagedSubscriber = usesCrossStoreDeactivation
+    ? await store.beginAccountDeactivation!(cleanUid, now)
+    : null;
+
+  const outcome = await store.runTransaction(async (ctx) => {
+    const existingSub = usesCrossStoreDeactivation
+      ? stagedSubscriber
+      : ctx.getSubscriberInTx
       ? await ctx.getSubscriberInTx(cleanUid)
       : store.getSubscriber
       ? await store.getSubscriber(cleanUid)
@@ -1398,12 +1420,17 @@ export async function deactivateAccountAndDevicesAtomic(
         bajaSolicitadaEl: nowIso,
         ultimaActualizacion: nowIso
       };
-      if (ctx.setSubscriberInTx) {
-        ctx.setSubscriberInTx(cleanUid, patch, true);
-      } else if (store.updateSubscriberStatus) {
-        await store.updateSubscriberStatus(cleanUid, patch);
+      if (!usesCrossStoreDeactivation) {
+        if (ctx.setSubscriberInTx) {
+          ctx.setSubscriberInTx(cleanUid, patch, true);
+        } else if (store.updateSubscriberStatus) {
+          await store.updateSubscriberStatus(cleanUid, patch);
+        }
+        updatedSubscriber = { ...existingSub, ...patch };
+      } else {
+        // Do not mark cancelled until all Firestore revocations have committed.
+        updatedSubscriber = { ...existingSub, ...patch, estado: 'suspendido' };
       }
-      updatedSubscriber = { ...existingSub, ...patch };
     }
 
     return {
@@ -1414,12 +1441,29 @@ export async function deactivateAccountAndDevicesAtomic(
       revokedLinkIds
     };
   });
+
+  if (usesCrossStoreDeactivation) {
+    // If this write fails, D1 remains suspended. Retrying repeats the
+    // idempotent Firestore revocation and then attempts finalization again.
+    outcome.subscriber = await store.completeAccountDeactivation!(cleanUid, now);
+  }
+  return outcome;
 }
 
-export function createFirestoreRestDeviceStore(client: FirestoreRestClient): DeviceTransactionStore {
+export function createFirestoreRestDeviceStore(
+  client: FirestoreRestClient,
+  d1Db?: D1DatabaseBinding
+): DeviceTransactionStore {
   return {
     async runTransaction<T>(fn: (ctx: DeviceTransactionContext) => Promise<T>): Promise<T> {
-      return client.runTransaction(async (tx) => {
+      let pendingD1SubscriberWrites: Array<{
+        uid: string;
+        record: Partial<SuscriptorAdminRecord>;
+        merge: boolean;
+      }> = [];
+      const result = await client.runTransaction(async (tx) => {
+        // Firestore may retry its callback; keep only writes from the final attempt.
+        pendingD1SubscriberWrites = [];
         const ctx: DeviceTransactionContext = {
           async getDevice(deviceId: string): Promise<DeviceRecord | null> {
             return tx.getDocument<DeviceRecord>(`dispositivos/${deviceId}`);
@@ -1459,14 +1503,20 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
             tx.createDocument(`pases_suscripcion_usados/${record.passId}`, record);
           },
           async getSubscriberInTx(uid: string): Promise<SuscriptorAdminRecord | null> {
-            return tx.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
+            return d1Db
+              ? getD1Subscriber(d1Db, uid)
+              : tx.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
           },
           setSubscriberInTx(
             uid: string,
             record: Partial<SuscriptorAdminRecord>,
             merge: boolean = true
           ): void {
-            tx.setDocument(`suscriptores/${uid}`, record as Record<string, any>, merge);
+            if (d1Db) {
+              pendingD1SubscriberWrites.push({ uid, record, merge });
+            } else {
+              tx.setDocument(`suscriptores/${uid}`, record as Record<string, any>, merge);
+            }
           },
           async findDevicesBySubscriptionUidInTx(subscriptionUid: string): Promise<DeviceRecord[]> {
             const rows = await tx.runQuery<DeviceRecord>('', {
@@ -1485,13 +1535,30 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
 
         return fn(ctx);
       });
+      if (d1Db) {
+        for (const write of pendingD1SubscriberWrites) {
+          await upsertD1Subscriber(d1Db, write.uid, write.record, write.merge);
+        }
+      }
+      return result;
     },
     async getSubscriber(uid: string): Promise<SuscriptorAdminRecord | null> {
-      return client.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
+      return d1Db
+        ? getD1Subscriber(d1Db, uid)
+        : client.getDocument<SuscriptorAdminRecord>(`suscriptores/${uid}`);
     },
     async updateSubscriberStatus(uid: string, patch: Partial<SuscriptorAdminRecord>): Promise<void> {
+      if (d1Db) return updateD1Subscriber(d1Db, uid, patch);
       await client.updateDocument(`suscriptores/${uid}`, patch);
     },
+    ...(d1Db ? {
+      async beginAccountDeactivation(uid: string, now: Date): Promise<SuscriptorAdminRecord | null> {
+        return beginD1AccountDeactivation(d1Db, uid, now);
+      },
+      async completeAccountDeactivation(uid: string, now: Date): Promise<SuscriptorAdminRecord | null> {
+        return completeD1AccountDeactivation(d1Db, uid, now);
+      }
+    } : {}),
     async deleteLegacyAccountEmails(uid: string): Promise<void> {
       await client.deleteDocumentFields(`suscriptores/${uid}`, ['email']);
       const preferences = await client.runQuery<Record<string, any>>('', {
@@ -1528,6 +1595,14 @@ export function createFirestoreRestDeviceStore(client: FirestoreRestClient): Dev
       const requestedVersion = String(version || '').trim();
       if (!cleanUid || requestedVersion !== OFFICIAL_CONTRACT_VERSION) {
         return false;
+      }
+      if (d1Db) {
+        return hasD1ContractAcceptance(
+          d1Db,
+          cleanUid,
+          OFFICIAL_CONTRACT_VERSION,
+          OFFICIAL_CONTRACT_URL
+        );
       }
 
       const doc = await client.getDocument<Record<string, any>>(

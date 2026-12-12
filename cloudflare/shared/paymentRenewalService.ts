@@ -378,6 +378,24 @@ export async function processVerifiedPaymentAtomic(
       };
     }
 
+    // A pending payment may arrive after the account has entered deactivation.
+    // Never let an old Checkout Pro preference reactivate a suspended/cancelled account.
+    if (
+      paymentStatus === 'approved' &&
+      subscriber &&
+      (Boolean(subscriber.bajaSolicitadaEl) || subscriber.estado === 'cancelado')
+    ) {
+      return {
+        ok: false,
+        grantedDays: 0,
+        uid: externalRef,
+        paymentId,
+        paymentStatus,
+        preferenceId: candidatePreferenceId,
+        reason: 'La cuenta tiene una baja solicitada o está cancelada. El pago recibido no puede reactivar la suscripción; requiere conciliación administrativa.'
+      };
+    }
+
     if (paymentStatus !== 'approved') {
       return {
         ok: true,
@@ -414,7 +432,7 @@ export async function processVerifiedPaymentAtomic(
         paymentId,
         paymentStatus,
         preferenceId: candidatePreferenceId,
-        reason: `Suscriptor ${externalRef} no localizado en Firestore (suscriptores/{uid}).`
+        reason: `Suscriptor ${externalRef} no localizado en el almacenamiento comercial del servidor.`
       };
     }
 

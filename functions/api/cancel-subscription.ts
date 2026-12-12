@@ -8,6 +8,7 @@ import {
 } from '../../cloudflare/shared/firebaseRest';
 import { jsonResponse } from '../../cloudflare/shared/http';
 import { cancelPreapproval } from '../../cloudflare/shared/mercadopago';
+import { getD1Subscriber, updateD1Subscriber } from '../../cloudflare/shared/d1CommercialStore';
 import type {
   CloudflareEnv,
   CloudflarePagesContext,
@@ -35,6 +36,7 @@ export async function handleCancelSubscription(
   deps: CancelSubscriptionDeps = {}
 ): Promise<Response> {
   const { request, env = {} } = context;
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
 
   if (request.method !== 'POST') {
     return jsonResponse(405, {
@@ -73,7 +75,7 @@ export async function handleCancelSubscription(
   }
 
   const checkDbCreds = deps.hasDbCredentials || hasFirebaseAdminCredentials;
-  if (!checkDbCreds(env)) {
+  if (!d1Db && !checkDbCreds(env)) {
     const pending = getFirebaseAdminPendingConfigResponse(env);
     return jsonResponse(503, {
       success: false,
@@ -89,12 +91,22 @@ export async function handleCancelSubscription(
   try {
     const getSubscriberFn =
       deps.getSubscriber ||
-      ((u: string) => createFirestoreRestClient(env).getDocument<SuscriptorAdminRecord>(`suscriptores/${u}`));
+      (d1Db
+        ? (u: string) => getD1Subscriber(d1Db, u)
+        : (u: string) => createFirestoreRestClient(env).getDocument<SuscriptorAdminRecord>(`suscriptores/${u}`));
 
     const userData = await getSubscriberFn(uid, env);
     if (!userData) {
       return jsonResponse(404, {
         error: 'Ficha de suscriptor no encontrada.'
+      });
+    }
+
+    if (userData.estado === 'cancelado') {
+      return jsonResponse(200, {
+        success: true,
+        alreadyCancelled: true,
+        mensaje: 'La suscripción ya figura cancelada.'
       });
     }
 
@@ -112,7 +124,12 @@ export async function handleCancelSubscription(
       deps.cancelMpPreapproval || ((id: string) => cancelPreapproval(id, env));
     const cancelResult = await cancelPreapprovalFn(preapprovalId, env);
     if (!cancelResult.success) {
-      console.warn('Advertencia cancelando en Mercado Pago:', cancelResult.error);
+      console.warn('No se pudo confirmar la cancelación en Mercado Pago:', cancelResult.error);
+      return jsonResponse(502, {
+        success: false,
+        retryable: true,
+        error: cancelResult.error || 'Mercado Pago no confirmó la cancelación. La suscripción no se marcará como cancelada; puedes reintentar.'
+      });
     }
 
     const now = deps.nowProvider ? deps.nowProvider() : new Date();
@@ -120,8 +137,10 @@ export async function handleCancelSubscription(
 
     const updateSubscriberFn =
       deps.updateSubscriber ||
-      ((u: string, patch: Partial<SuscriptorAdminRecord>) =>
-        createFirestoreRestClient(env).updateDocument(`suscriptores/${u}`, patch));
+      (d1Db
+        ? (u: string, patch: Partial<SuscriptorAdminRecord>) => updateD1Subscriber(d1Db, u, patch)
+        : (u: string, patch: Partial<SuscriptorAdminRecord>) =>
+            createFirestoreRestClient(env).updateDocument(`suscriptores/${u}`, patch));
 
     await updateSubscriberFn(
       uid,

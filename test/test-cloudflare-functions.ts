@@ -49,6 +49,7 @@ import { handleRevokeDevice } from '../functions/api/revoke-device';
 import { handleVerifyDeviceToken } from '../functions/api/verify-device-token';
 import { handleGetPricing } from '../functions/api/get-pricing';
 import { handleAdminPricing } from '../functions/api/admin-pricing';
+import { getPricingHistory, updatePricing } from '../cloudflare/shared/pricingService';
 import {
   defaultHasAcceptedContract,
   handleCreatePreference
@@ -980,6 +981,130 @@ async function main() {
       }
     );
     assert.equal(initAdmin.status, 201, JSON.stringify(await initAdmin.clone().json()));
+
+    const d1CurrentRow = {
+      singleton_id: 1,
+      amount: 500,
+      currency: 'ARS',
+      periodicity: 'mensual',
+      updated_at: '2026-12-10T10:00:00.000Z',
+      updated_by: 'seed-dev',
+      change_reason: 'Tarifa temporal de pruebas'
+    };
+    const d1HistoryRows = [{
+      id: 'history-dev-001',
+      ...d1CurrentRow,
+      timestamp: '2026-12-10T10:00:00.000Z'
+    }];
+    const makeD1PricingMock = (currentRow: any, historyRows: any[] = []) => ({
+      prepare(_query: string) {
+        const statement: any = {
+          bind(..._values: unknown[]) { return statement; },
+          async first() { return currentRow; },
+          async all() { return { results: historyRows, success: true }; },
+          async run() { return { success: true }; }
+        };
+        return statement;
+      }
+    });
+    const d1Env: CloudflareEnv = {
+      VEL_DB: makeD1PricingMock(d1CurrentRow, d1HistoryRows) as any,
+      VEL_D1_PRICING_READ_ONLY: 'true'
+    };
+
+    const d1PublicPrice = await handleGetPricing({
+      request: new Request('https://vel-dev-build.pb927057.workers.dev/api/get-pricing'),
+      env: d1Env
+    });
+    assert.equal(d1PublicPrice.status, 200, 'D1 pricing read must not require Firebase Admin service credentials');
+    assert.equal((await d1PublicPrice.json()).pricing.monto, 500);
+
+    const d1History = await getPricingHistory(10, d1Env);
+    assert.equal(d1History.length, 1);
+    assert.equal(d1History[0].id, 'history-dev-001');
+    assert.equal(d1History[0].monto, 500);
+
+    const d1AdminGet = await handleAdminPricing(
+      {
+        request: new Request('https://vel-dev-build.pb927057.workers.dev/api/admin-pricing'),
+        env: d1Env
+      },
+      {
+        verifyToken: async () => ({
+          uid: 'adm-d1',
+          email: 'admin@vel.com',
+          claims: validAdminClaims
+        })
+      }
+    );
+    assert.equal(d1AdminGet.status, 200);
+    const d1AdminBody = await d1AdminGet.json();
+    assert.equal(d1AdminBody.current.monto, 500);
+    assert.equal(d1AdminBody.history[0].id, 'history-dev-001');
+
+    let d1WriteAttempted = false;
+    const d1AdminPost = await handleAdminPricing(
+      {
+        request: new Request('https://vel-dev-build.pb927057.workers.dev/api/admin-pricing', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'update', monto: 900, moneda: 'ARS' })
+        }),
+        env: d1Env
+      },
+      {
+        verifyToken: async () => ({
+          uid: 'adm-d1',
+          email: 'admin@vel.com',
+          claims: validAdminClaims
+        }),
+        savePricing: async () => {
+          d1WriteAttempted = true;
+          throw new Error('No debe ejecutarse');
+        }
+      }
+    );
+    assert.equal(d1AdminPost.status, 409);
+    assert.equal((await d1AdminPost.json()).code, 'D1_DEVELOPMENT_READ_ONLY');
+    assert.equal(d1WriteAttempted, false, 'D1 development writes must remain disabled');
+
+    let productionD1BatchCalls = 0;
+    const productionD1Env: CloudflareEnv = {
+      VEL_DB: {
+        prepare(query: string) {
+          const statement: any = {
+            bind(..._values: unknown[]) { return statement; },
+            async first() { return query.includes('SELECT singleton_id') ? { singleton_id: 1 } : null; },
+            async all() { return { results: [], success: true }; },
+            async run() { return { success: true, meta: { changes: 1 } }; }
+          };
+          return statement;
+        },
+        async batch(statements: unknown[]) {
+          productionD1BatchCalls++;
+          return statements.map(() => ({ success: true, meta: { changes: 1 } }));
+        }
+      } as any
+    };
+    const productionD1Pricing = await updatePricing(
+      900,
+      'ARS',
+      'admin@vel.com',
+      'Validación de escritura D1 en entorno promovido',
+      productionD1Env
+    );
+    assert.equal(productionD1Pricing.monto, 900);
+    assert.equal(productionD1BatchCalls, 1, 'Promoted D1 must write current pricing and history atomically');
+
+    const emptyD1Env: CloudflareEnv = {
+      D1_DEV_BINDING: makeD1PricingMock(null) as any
+    };
+    const emptyD1Price = await handleGetPricing({
+      request: new Request('https://vel-dev-build.pb927057.workers.dev/api/get-pricing'),
+      env: emptyD1Env
+    });
+    assert.equal(emptyD1Price.status, 503);
+    assert.match((await emptyD1Price.json()).error, /D1 de desarrollo/);
   });
 
   await runCheck('7. /api/create-preference usa /api/payment-webhook en Cloudflare y CORS estricto de Blogger', async () => {
@@ -1320,6 +1445,51 @@ async function main() {
     assert.equal(legWh.status, 200);
     assert.equal((await legWh.json()).ignored, true);
 
+    // Una notificación Preapproval atrasada no puede reactivar una cuenta cancelada.
+    let stalePreapprovalUpdated = false;
+    let stalePreapprovalEventSaved = false;
+    const stalePreapproval = await handleLegacyPreapprovalWebhook(
+      {
+        request: new Request('https://proyecto-vel.pages.dev/api/mercadopago-webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'subscription_preapproval',
+            action: 'updated',
+            data: { id: 'PREAPP_CANCELLED_1' }
+          })
+        }),
+        env
+      },
+      {
+        verifySignature: async () => ({ isValid: true }),
+        hasDbCredentials: () => true,
+        getPreapprovalFn: async () => ({
+          success: true,
+          data: {
+            id: 'PREAPP_CANCELLED_1',
+            external_reference: 'USR_PREAPP_CANCELLED',
+            status: 'authorized'
+          }
+        }),
+        getClient: () => ({
+          getDocument: async (path: string) => path === 'suscriptores/USR_PREAPP_CANCELLED'
+            ? {
+                uid: 'USR_PREAPP_CANCELLED',
+                estado: 'cancelado',
+                modalidadComercial: 'preapproval',
+                mpPreapprovalId: 'PREAPP_CANCELLED_1'
+              }
+            : null,
+          updateDocument: async () => { stalePreapprovalUpdated = true; },
+          setDocument: async () => { stalePreapprovalEventSaved = true; }
+        } as any)
+      }
+    );
+    assert.equal(stalePreapproval.status, 200);
+    assert.equal(stalePreapprovalUpdated, false);
+    assert.equal(stalePreapprovalEventSaved, true);
+
     const cancelUnverified = await handleCancelSubscription(
       { request: new Request('https://proyecto-vel.pages.dev/api/cancel-subscription', { method: 'POST' }), env },
       {
@@ -1354,6 +1524,31 @@ async function main() {
       }
     );
     assert.equal(cancelManual.status, 400);
+
+    // Si Mercado Pago no confirma la cancelación, VEL no debe marcarla como completada.
+    let cancelUpdatedAfterMpFailure = false;
+    const cancelMpFailure = await handleCancelSubscription(
+      { request: new Request('https://proyecto-vel.pages.dev/api/cancel-subscription', { method: 'POST' }), env },
+      {
+        verifyToken: async () => ({
+          authenticated: true,
+          uid: 'USR_PREAPP_CANCEL_FAIL',
+          claims: { email: 'a@b.c', email_verified: true, firebase: { sign_in_provider: 'emailLink' } }
+        }),
+        hasDbCredentials: () => true,
+        getSubscriber: async () => ({
+          uid: 'USR_PREAPP_CANCEL_FAIL',
+          estado: 'activo',
+          modalidadComercial: 'preapproval',
+          mpPreapprovalId: 'PREAPP_CANCEL_FAIL'
+        }),
+        cancelMpPreapproval: async () => ({ success: false, error: 'Mercado Pago no disponible' }),
+        updateSubscriber: async () => { cancelUpdatedAfterMpFailure = true; }
+      }
+    );
+    assert.equal(cancelMpFailure.status, 502);
+    assert.equal((await cancelMpFailure.json()).retryable, true);
+    assert.equal(cancelUpdatedAfterMpFailure, false);
 
     const dlUnverified = await handleDownloadPackage(
       {

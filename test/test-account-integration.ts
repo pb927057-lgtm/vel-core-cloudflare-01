@@ -143,9 +143,14 @@ function createUnifiedMemoryDb() {
   const subscribers = new Map<string, SuscriptorAdminRecord>();
   const consumedPasses = new Map<string, ConsumedSubscriptionPassRecord>();
   const acceptedContracts = new Set<string>();
+  let failNextTransaction = false;
 
   const store: DeviceTransactionStore = {
     async runTransaction<T>(fn: (ctx: DeviceTransactionContext) => Promise<T>): Promise<T> {
+      if (failNextTransaction) {
+        failNextTransaction = false;
+        throw new Error('Firestore transaction failure injected for saga retry test.');
+      }
       const ctx: DeviceTransactionContext = {
         async getDevice(id) {
           const d = devices.get(id);
@@ -217,6 +222,33 @@ function createUnifiedMemoryDb() {
       const cur = subscribers.get(uid);
       if (cur) subscribers.set(uid, { ...cur, ...patch });
     },
+    async beginAccountDeactivation(uid, now) {
+      const cur = subscribers.get(uid);
+      if (!cur) return null;
+      const patch = {
+        estado: 'suspendido' as const,
+        bajaSolicitadaEl: cur.bajaSolicitadaEl || now.toISOString(),
+        ultimaActualizacion: now.toISOString()
+      };
+      const next = { ...cur, ...patch };
+      subscribers.set(uid, next);
+      return { ...next };
+    },
+    async completeAccountDeactivation(uid, now) {
+      const cur = subscribers.get(uid);
+      if (!cur || !cur.bajaSolicitadaEl) throw new Error('No staged deactivation');
+      const patch = {
+        estado: 'cancelado' as const,
+        venceEl: null,
+        fechaProximoPago: null,
+        mpPreferenceId: null,
+        canceladoEl: cur.canceladoEl || now.toISOString(),
+        ultimaActualizacion: now.toISOString()
+      };
+      const next = { ...cur, ...patch };
+      subscribers.set(uid, next);
+      return { ...next };
+    },
     async listDevicesBySubscriptionUid(subscriptionUid) {
       return Array.from(devices.values())
         .filter((d) => d.subscriptionUid === subscriptionUid)
@@ -227,7 +259,7 @@ function createUnifiedMemoryDb() {
     }
   };
 
-  return { store, devices, links, authorizations, subscribers, acceptedContracts };
+  return { store, devices, links, authorizations, subscribers, acceptedContracts, failNextTransaction() { failNextTransaction = true; } };
 }
 
 async function main() {
@@ -499,7 +531,23 @@ async function main() {
     mpCancelShouldFail = false;
   });
 
+  await check('4b. Baja distribuida: si Firestore falla, D1 permanece suspendido y el reintento completa sin repetir Mercado Pago', async () => {
+    const callsBefore = mpCancelCalls.length;
+    db.failNextTransaction();
+    const failedAttempt = await requestAccountDeactivation('commercial-user-1', 'ELIMINAR CUENTA', {
+      storage: coreStorage,
+      fetchFn: fetchAdapter
+    });
+    assert.equal(failedAttempt.success, false);
+    assert.equal(db.subscribers.get('USR_UNICO_A')?.estado, 'suspendido');
+    assert.ok(db.subscribers.get('USR_UNICO_A')?.bajaSolicitadaEl);
+    assert.equal(mpCancelCalls.length, callsBefore + 1);
+    const coreDevId = (await coreStorage.getIdentity())!.deviceId;
+    assert.notEqual(db.devices.get(coreDevId)?.status, 'revoked');
+  });
+
   await check('5. Baja reporta honestamente si falla eliminación en Firebase Auth sin ocultar error ni borrar bóveda local', async () => {
+    const callsBeforeRetry = mpCancelCalls.length;
     deleteAuthShouldFail = true;
     const res = await requestAccountDeactivation('commercial-user-1', 'ELIMINAR CUENTA', {
       storage: coreStorage,
@@ -508,6 +556,7 @@ async function main() {
     assert.equal(res.success, true);
     assert.equal(res.accountDeactivated, true);
     assert.equal(res.mpSubscriptionCancelled, true);
+    assert.equal(mpCancelCalls.length, callsBeforeRetry, 'el reintento no vuelve a cancelar en Mercado Pago');
     assert.equal(mpCancelCalls.includes('PREAPP_REAL_999'), true);
     assert.equal(res.authAccountDeleted, false);
     assert.ok(res.authPropagationError?.includes('IdentityToolkit'));

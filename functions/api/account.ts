@@ -33,6 +33,7 @@ import {
   type CloudflareEnv,
   type CloudflarePagesContext
 } from '../../cloudflare/shared/types';
+import { recordD1ContractAcceptance } from '../../cloudflare/shared/d1CommercialStore';
 
 export { OFFICIAL_CONTRACT_URL, OFFICIAL_CONTRACT_VERSION };
 
@@ -94,6 +95,27 @@ export async function defaultRecordContractAcceptance(
   const cleanUid = String(uid || '').trim();
   if (!cleanUid) {
     throw new Error('UID de usuario requerido para registrar el contrato.');
+  }
+
+  const d1Db = env.VEL_DB ?? env.D1_DEV_BINDING;
+  if (d1Db) {
+    const result = await recordD1ContractAcceptance(
+      d1Db,
+      cleanUid,
+      OFFICIAL_CONTRACT_VERSION,
+      OFFICIAL_CONTRACT_URL,
+      now
+    );
+    return {
+      alreadyExisted: result.alreadyExisted,
+      acceptance: {
+        uid: cleanUid,
+        versionContrato: OFFICIAL_CONTRACT_VERSION,
+        urlContrato: OFFICIAL_CONTRACT_URL,
+        aceptado: true,
+        fechaAceptacion: result.acceptedAt
+      }
+    };
   }
 
   const client = createFirestoreRestClient(env);
@@ -276,7 +298,7 @@ export async function handleAccountRequest(
 
   const store = deps.getDeviceStore
     ? deps.getDeviceStore(env)
-    : createFirestoreRestDeviceStore(createFirestoreRestClient(env));
+    : createFirestoreRestDeviceStore(createFirestoreRestClient(env), env.VEL_DB ?? env.D1_DEV_BINDING);
   const now = deps.nowProvider ? deps.nowProvider() : new Date();
 
   try {
@@ -593,8 +615,13 @@ export async function handleAccountRequest(
         ? await store.getSubscriber(tokenCheck.uid)
         : null;
 
-      let mpSubscriptionCancelled = false;
-      if (existingSub?.mpPreapprovalId) {
+      // If a previous attempt already confirmed Mercado Pago cancellation and
+      // staged D1 as suspended, retry only the Firestore revocation/finalization.
+      const deactivationAlreadyStaged =
+        Boolean(existingSub?.bajaSolicitadaEl) &&
+        (existingSub?.estado === 'suspendido' || existingSub?.estado === 'cancelado');
+      let mpSubscriptionCancelled = deactivationAlreadyStaged && Boolean(existingSub?.mpPreapprovalId);
+      if (existingSub?.mpPreapprovalId && !deactivationAlreadyStaged) {
         const cancelMpFn =
           deps.cancelMpPreapproval || ((id: string) => cancelPreapproval(id, env));
         const mpRes = await cancelMpFn(existingSub.mpPreapprovalId, env);
