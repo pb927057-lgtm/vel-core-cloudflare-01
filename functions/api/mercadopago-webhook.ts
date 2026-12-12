@@ -196,7 +196,9 @@ export async function handleLegacyPreapprovalWebhook(
         ? await getD1Subscriber(d1Db, externalRefUid)
         : await client!.getDocument<SuscriptorAdminRecord>(`suscriptores/${externalRefUid}`);
 
-      if (currentData) {
+      // A delayed Preapproval notification must never reactivate an account already cancelled.
+      // The same condition is repeated in the D1 UPDATE below to close the read/write race.
+      if (currentData && !currentData.bajaSolicitadaEl && currentData.estado !== 'cancelado') {
         if (currentData.modalidadComercial === 'manual_30d' || !currentData.mpPreapprovalId) {
           return jsonResponse(200, {
             received: true,
